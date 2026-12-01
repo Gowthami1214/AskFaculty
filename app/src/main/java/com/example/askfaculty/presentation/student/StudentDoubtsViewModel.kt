@@ -7,6 +7,7 @@ import com.example.askfaculty.domain.model.Doubt
 import com.example.askfaculty.domain.repository.AuthRepository
 import com.example.askfaculty.domain.repository.DoubtRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,8 @@ class StudentDoubtsViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(StudentDoubtsUiState())
     val uiState: StateFlow<StudentDoubtsUiState> = _uiState.asStateFlow()
+
+    private var loadJob: Job? = null
 
     init {
         loadDoubts()
@@ -64,7 +67,8 @@ class StudentDoubtsViewModel @Inject constructor(
     }
 
     fun loadDoubts() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             val currentUser = authRepository.currentUser.first()
             val studentId = currentUser?.uid ?: "std_101"

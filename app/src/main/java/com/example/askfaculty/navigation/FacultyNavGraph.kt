@@ -162,7 +162,7 @@ fun FacultyNavGraph(
                 RegisterScreen(
                     onRegisterSuccess = { _ ->
                         navController.navigate(Routes.StudentHome.route) {
-                            popUpTo(Routes.Register.route) { inclusive = true }
+                            popUpTo(Routes.Login.route) { inclusive = true }
                         }
                     },
                     onBackToLogin = {

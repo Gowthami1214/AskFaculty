@@ -169,31 +169,34 @@ class DoubtRepositoryImpl @Inject constructor(
         priority: String?,
         searchQuery: String?,
     ): Flow<List<Doubt>> = callbackFlow {
-        var query: Query = doubtsCol.whereEqualTo("facultyId", facultyId)
-        if (!status.isNullOrBlank()) query = query.whereEqualTo("status", status)
-        if (!subject.isNullOrBlank()) query = query.whereEqualTo("subject", subject)
-        if (!priority.isNullOrBlank()) query = query.whereEqualTo("priority", priority)
-        query = query.orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(Constants.PAGE_SIZE)
+        // Query only by facultyId to avoid missing composite-index errors when filtering/sorting
+        val query: Query = doubtsCol.whereEqualTo("facultyId", facultyId)
 
         val reg = query.addSnapshotListener { snap, err ->
+            if (err != null && snap == null) {
+                return@addSnapshotListener
+            }
             val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
-            val resultList = if (list.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
-                IN_MEMORY_DOUBTS.filter { doubt ->
-                    doubt.facultyId == facultyId &&
-                    (status.isNullOrBlank() || doubt.status == status) &&
-                    (subject.isNullOrBlank() || doubt.subject == subject) &&
-                    (priority.isNullOrBlank() || doubt.priority == priority)
-                }
+            val baseList = if (list.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
+                IN_MEMORY_DOUBTS.filter { it.facultyId == facultyId }
             } else list
+
+            val resultList = baseList
+                .filter { doubt ->
+                    (status.isNullOrBlank() || doubt.status == status) &&
+                        (subject.isNullOrBlank() || doubt.subject == subject) &&
+                        (priority.isNullOrBlank() || doubt.priority == priority)
+                }
+                .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                .take(Constants.PAGE_SIZE.toInt())
 
             val filtered = if (!searchQuery.isNullOrBlank()) {
                 val q = searchQuery.lowercase()
                 resultList.filter {
                     it.topic.lowercase().contains(q) ||
-                    it.question.lowercase().contains(q) ||
-                    it.studentName.lowercase().contains(q) ||
-                    it.subject.lowercase().contains(q)
+                        it.question.lowercase().contains(q) ||
+                        it.studentName.lowercase().contains(q) ||
+                        it.subject.lowercase().contains(q)
                 }
             } else resultList
             trySend(filtered)
@@ -204,11 +207,15 @@ class DoubtRepositoryImpl @Inject constructor(
     override fun getPriorityDoubts(facultyId: String, limit: Int): Flow<List<Doubt>> = callbackFlow {
         val reg = doubtsCol
             .whereEqualTo("facultyId", facultyId)
-            .whereEqualTo("status", Constants.STATUS_PENDING)
-            .orderBy("createdAt", Query.Direction.ASCENDING)
-            .limit(limit.toLong())
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toDoubt() }
+                    ?.filter { it.status == Constants.STATUS_PENDING }
+                    ?.sortedBy { it.createdAt?.seconds ?: 0L }
+                    ?.take(limit)
+                    ?: emptyList()
                 if (list.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
                     trySend(IN_MEMORY_DOUBTS.filter { it.facultyId == facultyId && it.status == Constants.STATUS_PENDING }.take(limit))
                 } else {
@@ -224,28 +231,34 @@ class DoubtRepositoryImpl @Inject constructor(
         subject: String?,
         searchQuery: String?,
     ): Flow<List<Doubt>> = callbackFlow {
-        var query: Query = doubtsCol.whereEqualTo("studentId", studentId)
-        if (!status.isNullOrBlank()) query = query.whereEqualTo("status", status)
-        if (!subject.isNullOrBlank()) query = query.whereEqualTo("subject", subject)
-        query = query.orderBy("createdAt", Query.Direction.DESCENDING)
+        // Query only by studentId so no composite Firestore index is required for status/subject/sort combinations
+        val query: Query = doubtsCol.whereEqualTo("studentId", studentId)
 
         val reg = query.addSnapshotListener { snap, err ->
-            val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
-            val resultList = if (list.isEmpty() && (studentId == "std_101" || studentId.startsWith("std_"))) {
-                IN_MEMORY_DOUBTS.filter { doubt ->
-                    doubt.studentId == studentId &&
+            if (err != null && snap == null) {
+                return@addSnapshotListener
+            }
+            val rawList = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+            val baseList = if (rawList.isEmpty() && (studentId == "std_101" || studentId.startsWith("std_"))) {
+                IN_MEMORY_DOUBTS.filter { it.studentId == studentId }
+            } else {
+                rawList
+            }
+
+            val resultList = baseList
+                .filter { doubt ->
                     (status.isNullOrBlank() || doubt.status == status) &&
-                    (subject.isNullOrBlank() || doubt.subject == subject)
+                        (subject.isNullOrBlank() || doubt.subject == subject)
                 }
-            } else list
+                .sortedByDescending { it.createdAt?.seconds ?: 0L }
 
             val filtered = if (!searchQuery.isNullOrBlank()) {
                 val q = searchQuery.lowercase()
                 resultList.filter {
                     it.topic.lowercase().contains(q) ||
-                    it.question.lowercase().contains(q) ||
-                    it.subject.lowercase().contains(q) ||
-                    it.facultyName.lowercase().contains(q)
+                        it.question.lowercase().contains(q) ||
+                        it.subject.lowercase().contains(q) ||
+                        it.facultyName.lowercase().contains(q)
                 }
             } else resultList
             trySend(filtered)
@@ -255,12 +268,16 @@ class DoubtRepositoryImpl @Inject constructor(
 
     override fun getRecentAnsweredDoubts(limit: Int): Flow<List<Doubt>> = callbackFlow {
         val reg = doubtsCol
-            .whereIn("status", listOf(Constants.STATUS_ANSWERED, Constants.STATUS_RESOLVED))
             .whereEqualTo("isPrivate", false)
-            .orderBy("updatedAt", Query.Direction.DESCENDING)
-            .limit(limit.toLong())
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toDoubt() }
+                    ?.filter { it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED }
+                    ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    ?.take(limit)
+                    ?: emptyList()
                 if (list.isEmpty()) {
                     trySend(IN_MEMORY_DOUBTS.filter {
                         (it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED) && !it.isPrivate
@@ -328,52 +345,48 @@ class DoubtRepositoryImpl @Inject constructor(
             )
         )
 
-        try {
-            val data = mapOf(
-                "studentId"       to newDoubt.studentId,
-                "studentName"     to newDoubt.studentName,
-                "studentPhotoUrl" to newDoubt.studentPhotoUrl,
-                "studentIdNumber" to newDoubt.studentIdNumber,
-                "facultyId"       to newDoubt.facultyId,
-                "facultyName"     to newDoubt.facultyName,
-                "subject"         to newDoubt.subject,
-                "topic"           to newDoubt.topic,
-                "question"        to newDoubt.question,
-                "codeSnippet"     to newDoubt.codeSnippet,
-                "codeLanguage"    to newDoubt.codeLanguage,
-                "status"          to newDoubt.status,
-                "priority"        to newDoubt.priority,
-                "attachmentUrl"   to newDoubt.attachmentUrl,
-                "attachmentType"  to newDoubt.attachmentType,
-                "attachmentName"  to newDoubt.attachmentName,
-                "isPrivate"       to newDoubt.isPrivate,
-                "communityId"     to newDoubt.communityId,
-                "hasUnread"       to true,
-                "messageCount"    to 1,
-                "createdAt"       to now,
-                "updatedAt"       to now,
-            )
-            val docRef = doubtsCol.add(data).await()
-            // Also add initial message subcollection document
-            val initialMsgData = mapOf(
-                "doubtId"        to docRef.id,
-                "senderId"       to newDoubt.studentId,
-                "senderName"     to newDoubt.studentName,
-                "senderRole"     to Constants.SENDER_STUDENT,
-                "senderPhotoUrl" to newDoubt.studentPhotoUrl,
-                "message"        to newDoubt.question,
-                "codeSnippet"    to newDoubt.codeSnippet,
-                "attachmentUrl"  to newDoubt.attachmentUrl,
-                "attachmentType" to newDoubt.attachmentType,
-                "attachmentName" to newDoubt.attachmentName,
-                "isOfficial"     to false,
-                "createdAt"      to now,
-            )
-            docRef.collection(Constants.COLLECTION_MESSAGES).add(initialMsgData).await()
-            docRef.id
-        } catch (_: Exception) {
-            doubtId
-        }
+        val data = mapOf(
+            "studentId"       to newDoubt.studentId,
+            "studentName"     to newDoubt.studentName,
+            "studentPhotoUrl" to newDoubt.studentPhotoUrl,
+            "studentIdNumber" to newDoubt.studentIdNumber,
+            "facultyId"       to newDoubt.facultyId,
+            "facultyName"     to newDoubt.facultyName,
+            "subject"         to newDoubt.subject,
+            "topic"           to newDoubt.topic,
+            "question"        to newDoubt.question,
+            "codeSnippet"     to newDoubt.codeSnippet,
+            "codeLanguage"    to newDoubt.codeLanguage,
+            "status"          to newDoubt.status,
+            "priority"        to newDoubt.priority,
+            "attachmentUrl"   to newDoubt.attachmentUrl,
+            "attachmentType"  to newDoubt.attachmentType,
+            "attachmentName"  to newDoubt.attachmentName,
+            "isPrivate"       to newDoubt.isPrivate,
+            "communityId"     to newDoubt.communityId,
+            "hasUnread"       to true,
+            "messageCount"    to 1,
+            "createdAt"       to now,
+            "updatedAt"       to now,
+        )
+        val docRef = doubtsCol.add(data).await()
+        // Also add initial message subcollection document
+        val initialMsgData = mapOf(
+            "doubtId"        to docRef.id,
+            "senderId"       to newDoubt.studentId,
+            "senderName"     to newDoubt.studentName,
+            "senderRole"     to Constants.SENDER_STUDENT,
+            "senderPhotoUrl" to newDoubt.studentPhotoUrl,
+            "message"        to newDoubt.question,
+            "codeSnippet"    to newDoubt.codeSnippet,
+            "attachmentUrl"  to newDoubt.attachmentUrl,
+            "attachmentType" to newDoubt.attachmentType,
+            "attachmentName" to newDoubt.attachmentName,
+            "isOfficial"     to false,
+            "createdAt"      to now,
+        )
+        docRef.collection(Constants.COLLECTION_MESSAGES).add(initialMsgData).await()
+        docRef.id
     }
 
     override suspend fun updateDoubt(doubt: Doubt): Result<Unit> = runCatching {
@@ -610,9 +623,11 @@ class DoubtRepositoryImpl @Inject constructor(
 
     override fun getFrequentTopics(facultyId: String, limit: Int): Flow<List<FrequentTopic>> = callbackFlow {
         val reg = doubtsCol.whereEqualTo("facultyId", facultyId)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(200)
             .addSnapshotListener { snap, err ->
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
                 val topics = snap?.documents?.mapNotNull { it.getString("topic") } ?: emptyList()
                 val freq = if (topics.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
                     listOf(
@@ -635,21 +650,29 @@ class DoubtRepositoryImpl @Inject constructor(
 
     override fun searchPublicKnowledgeBase(query: String): Flow<List<Doubt>> = callbackFlow {
         val q = query.trim().lowercase()
+        if (q.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
         val inMemoryMatches = IN_MEMORY_DOUBTS.filter {
             !it.isPrivate && (
                 it.topic.lowercase().contains(q) ||
-                it.question.lowercase().contains(q) ||
-                it.subject.lowercase().contains(q)
-            )
+                    it.question.lowercase().contains(q) ||
+                    it.subject.lowercase().contains(q)
+                )
         }
         trySend(inMemoryMatches)
 
         val reg = doubtsCol.whereEqualTo("isPrivate", false).limit(50).addSnapshotListener { snap, err ->
+            if (err != null && snap == null) {
+                return@addSnapshotListener
+            }
             val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
             val filtered = (list + inMemoryMatches).distinctBy { it.id }.filter {
                 it.topic.lowercase().contains(q) ||
-                it.question.lowercase().contains(q) ||
-                it.subject.lowercase().contains(q)
+                    it.question.lowercase().contains(q) ||
+                    it.subject.lowercase().contains(q)
             }
             trySend(filtered)
         }

@@ -1,17 +1,23 @@
 package com.example.askfaculty
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import androidx.navigation.compose.rememberNavController
 import com.example.askfaculty.data.repository.ThemeMode
 import com.example.askfaculty.data.repository.UserPreferencesRepository
@@ -51,6 +57,23 @@ class MainActivity : ComponentActivity() {
                 val currentUser = FirebaseAuth.getInstance().currentUser
                 val currentAppUser by authRepository.currentUser.collectAsState(initial = null)
                 val isStudent = currentAppUser?.role == com.example.askfaculty.core.util.Constants.ROLE_STUDENT
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission(),
+                    onResult = {},
+                )
+
+                LaunchedEffect(currentAppUser?.uid) {
+                    if (currentAppUser != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
 
                 val unreadCount by if (currentUser != null) {
                     notificationRepository.getUnreadCount(currentUser.uid).collectAsState(initial = 0)

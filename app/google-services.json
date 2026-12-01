@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "100000000000",
-    "project_id": "askfaculty-app",
-    "storage_bucket": "askfaculty-app.appspot.com"
+    "project_number": "221609984969",
+    "project_id": "askfaculty",
+    "storage_bucket": "askfaculty.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:100000000000:android:0000000000000000000000",
+        "mobilesdk_app_id": "1:221609984969:android:2da53228e94ecfed6bde18",
         "android_client_info": {
           "package_name": "com.example.askfaculty"
         }
@@ -15,12 +15,12 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyPlaceholderKeyForBuildVerificationOnly"
+          "current_key": "AIzaSyC8x3qKWA7VqMvm3ztDhWq--e6LBYQUH7o"
         }
       ],
       "services": {
-        "analytics_service": {
-          "status": 1
+        "appinvite_service": {
+          "other_platform_oauth_client": []
         }
       }
     }

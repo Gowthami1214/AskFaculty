@@ -42,7 +42,7 @@ class DoubtsViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepository.currentUser.filterNotNull().collect { user ->
+            authRepository.currentUser.filterNotNull().flatMapLatest { user ->
                 combine(
                     _selectedTab,
                     _searchQuery.debounce(300),
@@ -65,14 +65,14 @@ class DoubtsViewModel @Inject constructor(
                         priority     = priority,
                         searchQuery  = query,
                     )
-                }.collect { doubts ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            doubts    = doubts,
-                            error     = null,
-                        )
-                    }
+                }
+            }.collect { doubts ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        doubts    = doubts,
+                        error     = null,
+                    )
                 }
             }
         }

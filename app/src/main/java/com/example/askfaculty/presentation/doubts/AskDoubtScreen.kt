@@ -350,7 +350,7 @@ fun AskDoubtScreen(
             }
 
             // Similar doubts notification pill
-            AnimatedVisibility(visible = uiState.similarDoubtsFound > 0) {
+            AnimatedVisibility(visible = uiState.similarDoubtsChecked) {
                 Surface(
                     shape = RoundedCornerShape(AskFacultyRadius.sm),
                     color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
@@ -363,7 +363,11 @@ fun AskDoubtScreen(
                         Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
                         Spacer(Modifier.width(AskFacultySpacing.xs))
                         Text(
-                            text = "Found ${uiState.similarDoubtsFound} similar questions resolved in the knowledge base.",
+                            text = if (uiState.similarDoubtsFound > 0) {
+                                "Found ${uiState.similarDoubtsFound} similar question(s) in the knowledge base."
+                            } else {
+                                "No similar questions found in the knowledge base."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )

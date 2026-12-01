@@ -24,4 +24,5 @@ interface AuthRepository {
     suspend fun getAllFaculty(): Result<List<User>>
     suspend fun updateFcmToken(uid: String, token: String): Result<Unit>
     fun isLoggedIn(): Boolean
+    suspend fun loginAsDemo(role: String): Result<User>
 }

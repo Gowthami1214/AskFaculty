@@ -94,7 +94,7 @@ fun RegisterScreen(
     var yearExpanded by remember { mutableStateOf(false) }
     val years = listOf("1st Year", "2nd Year", "3rd Year", "Final Year", "Postgraduate")
 
-    LaunchedEffect(uiState.user) {
+    LaunchedEffect(uiState.isRegistrationSuccess, uiState.user) {
         if (uiState.isRegistrationSuccess && uiState.user != null) {
             onRegisterSuccess(uiState.user!!)
             viewModel.clearRegistrationSuccess()

@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.askfaculty.core.util.Constants
 import com.example.askfaculty.domain.model.User
 import com.example.askfaculty.domain.repository.AuthRepository
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,7 +66,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, user = user) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -92,7 +94,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, user = user) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -140,7 +142,7 @@ class AuthViewModel @Inject constructor(
                     }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -155,7 +157,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, user = user) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -174,7 +176,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, passwordResetSent = true) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -193,7 +195,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, passwordResetSent = true) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -211,7 +213,7 @@ class AuthViewModel @Inject constructor(
                     _uiState.update { it.copy(isLoading = false, passwordResetSent = true) }
                 },
                 onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e.message)) }
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
                 }
             )
         }
@@ -219,6 +221,20 @@ class AuthViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch { authRepository.logout() }
+    }
+
+    fun loginAsDemo(role: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            authRepository.loginAsDemo(role).fold(
+                onSuccess = { user ->
+                    _uiState.update { it.copy(isLoading = false, user = user) }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
+                }
+            )
+        }
     }
 
     fun clearError() = _uiState.update { it.copy(error = null) }
@@ -236,17 +252,74 @@ class AuthViewModel @Inject constructor(
         }
     }
 
-    private fun friendlyError(raw: String?): String = when {
-        raw == null -> "Unable to authenticate. Please check your credentials and try again."
-        raw.contains("INVALID_LOGIN_CREDENTIALS") || raw.contains("invalid-credential") || raw.contains("user-not-found") || raw.contains("wrong-password") ->
-            "Incorrect credentials. Please verify your ID/email and password."
-        raw.contains("email-already-in-use") ->
-            "This email is already registered. Please sign in or use forgot password."
-        raw.contains("network") || raw.contains("NETWORK") ->
-            "Unable to connect. Please check your internet connection."
-        raw.contains("disabled") -> "Your account has been deactivated. Please contact academic IT."
-        raw.contains("exclusively", ignoreCase = true) || raw.contains("faculty", ignoreCase = true) || raw.contains("restricted", ignoreCase = true) -> raw
-        raw.contains("too-many-requests") -> "Too many failed attempts. Please wait a few minutes before trying again."
-        else -> raw
+    companion object {
+        internal fun friendlyError(error: Throwable): String = friendlyError(
+            errorCode = (error as? FirebaseAuthException)?.errorCode,
+            rawMessage = error.message,
+            isNetworkError = error is FirebaseNetworkException,
+        )
+
+        internal fun friendlyError(
+            errorCode: String?,
+            rawMessage: String?,
+            isNetworkError: Boolean = false,
+        ): String {
+            if (isNetworkError) {
+                return "Unable to connect. Please check your internet connection."
+            }
+            when (errorCode) {
+                "ERROR_USER_DISABLED" ->
+                    return "Your account has been deactivated. Please contact academic IT."
+                "ERROR_OPERATION_NOT_ALLOWED" ->
+                    return "Email/password sign-in is currently disabled for this project. Please contact support."
+                "ERROR_INVALID_CREDENTIAL",
+                "ERROR_USER_NOT_FOUND",
+                "ERROR_WRONG_PASSWORD", ->
+                    return "Incorrect credentials. Please verify your ID/email and password."
+                "ERROR_EMAIL_ALREADY_IN_USE" ->
+                    return "This email is already registered. Please sign in or use forgot password."
+                "ERROR_INVALID_EMAIL" ->
+                    return "Please enter a valid email address."
+                "ERROR_WEAK_PASSWORD" ->
+                    return "Password is too weak. Please use at least 6 characters."
+                "ERROR_TOO_MANY_REQUESTS" ->
+                    return "Too many failed attempts. Please wait a few minutes before trying again."
+                "ERROR_NETWORK_REQUEST_FAILED" ->
+                    return "Unable to connect. Please check your internet connection."
+            }
+
+            return when {
+                rawMessage == null -> "Unable to authenticate. Please check your credentials and try again."
+                rawMessage.contains("PASSWORD_LOGIN_DISABLED") ||
+                    rawMessage.contains("OPERATION_NOT_ALLOWED") ||
+                    rawMessage.contains("provider is disabled", ignoreCase = true) ->
+                    "Email/password sign-in is currently disabled for this project. Please contact support."
+                rawMessage.contains("USER_DISABLED") ||
+                    rawMessage.contains("account has been disabled", ignoreCase = true) ->
+                    "Your account has been deactivated. Please contact academic IT."
+                rawMessage.contains("INVALID_LOGIN_CREDENTIALS") ||
+                    rawMessage.contains("invalid-credential") ||
+                    rawMessage.contains("user-not-found") ||
+                    rawMessage.contains("wrong-password") ||
+                    rawMessage.contains("no user record", ignoreCase = true) ||
+                    rawMessage.contains("password is invalid", ignoreCase = true) ||
+                    rawMessage.contains("incorrect, malformed or has expired", ignoreCase = true) ->
+                    "Incorrect credentials. Please verify your ID/email and password."
+                rawMessage.contains("email-already-in-use") ||
+                    rawMessage.contains("already in use", ignoreCase = true) ||
+                    rawMessage.contains("EMAIL_EXISTS") ->
+                    "This email is already registered. Please sign in or use forgot password."
+                rawMessage.contains("network", ignoreCase = true) ->
+                    "Unable to connect. Please check your internet connection."
+                rawMessage.contains("exclusively", ignoreCase = true) ||
+                    rawMessage.contains("faculty", ignoreCase = true) ||
+                    rawMessage.contains("restricted", ignoreCase = true) -> rawMessage
+                rawMessage.contains("too-many-requests") ||
+                    rawMessage.contains("TOO_MANY_ATTEMPTS") ||
+                    rawMessage.contains("blocked all requests", ignoreCase = true) ->
+                    "Too many failed attempts. Please wait a few minutes before trying again."
+                else -> rawMessage
+            }
+        }
     }
 }

@@ -59,10 +59,14 @@ class NotificationRepositoryImpl @Inject constructor(
     override fun getNotifications(userId: String): Flow<List<Notification>> = callbackFlow {
         val reg = notifCol
             .whereEqualTo("recipientId", userId)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(50)
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toNotification() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toNotification() }
+                    ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    ?.take(50)
+                    ?: emptyList()
                 if (list.isEmpty() && userId == "30456") {
                     trySend(DEMO_NOTIFICATIONS)
                 } else {
@@ -89,9 +93,11 @@ class NotificationRepositoryImpl @Inject constructor(
 
     override fun getUnreadCount(userId: String): Flow<Int> = callbackFlow {
         val reg = notifCol.whereEqualTo("recipientId", userId)
-            .whereEqualTo("isRead", false)
             .addSnapshotListener { snap, err ->
-                val count = snap?.size() ?: 0
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val count = snap?.documents?.count { it.getBoolean("isRead") == false } ?: 0
                 if (count == 0 && userId == "30456") {
                     trySend(1)
                 } else {

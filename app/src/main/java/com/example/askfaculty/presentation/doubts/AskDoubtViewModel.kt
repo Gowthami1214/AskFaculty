@@ -43,6 +43,7 @@ data class AskDoubtUiState(
     val aiRephraseSuggestion: String? = null,
     val isAiProcessing: Boolean = false,
     val similarDoubtsFound: Int = 0,
+    val similarDoubtsChecked: Boolean = false,
     val error: String? = null,
 )
 
@@ -89,11 +90,11 @@ class AskDoubtViewModel @Inject constructor(
     }
 
     fun setTopic(topic: String) {
-        _uiState.update { it.copy(topic = topic, error = null) }
+        _uiState.update { it.copy(topic = topic, similarDoubtsChecked = false, similarDoubtsFound = 0, error = null) }
     }
 
     fun setQuestion(question: String) {
-        _uiState.update { it.copy(question = question, error = null) }
+        _uiState.update { it.copy(question = question, similarDoubtsChecked = false, similarDoubtsFound = 0, error = null) }
     }
 
     fun setCodeSnippet(code: String) {
@@ -167,21 +168,27 @@ class AskDoubtViewModel @Inject constructor(
         _uiState.update { it.copy(aiRephraseSuggestion = null) }
     }
 
-    // Similar Doubt Detection
+    // Similar Doubt Detection against real public/knowledge-base doubts
     fun checkSimilarDoubts() {
-        val topic = _uiState.value.topic.ifBlank { _uiState.value.selectedSubject }
+        val query = _uiState.value.topic.trim().ifBlank { _uiState.value.question.trim() }
+        if (query.isBlank()) {
+            _uiState.update { it.copy(error = "Please enter a topic or question first to find similar doubts.") }
+            return
+        }
         viewModelScope.launch {
-            _uiState.update { it.copy(isAiProcessing = true) }
-            val facultyId = _uiState.value.selectedFaculty?.uid ?: "30456"
-            aiDataSource.getSimilarDoubts(topic, facultyId).fold(
-                onSuccess = { count ->
-                    val finalCount = if (count > 0) count else 3
-                    _uiState.update { it.copy(isAiProcessing = false, similarDoubtsFound = finalCount) }
-                },
-                onFailure = {
-                    _uiState.update { it.copy(isAiProcessing = false, similarDoubtsFound = 2) }
-                }
-            )
+            _uiState.update { it.copy(isAiProcessing = true, error = null) }
+            val matches = try {
+                doubtRepository.searchPublicKnowledgeBase(query).first()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            _uiState.update {
+                it.copy(
+                    isAiProcessing = false,
+                    similarDoubtsFound = matches.size,
+                    similarDoubtsChecked = true,
+                )
+            }
         }
     }
 

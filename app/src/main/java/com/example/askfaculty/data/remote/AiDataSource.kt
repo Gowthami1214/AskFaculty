@@ -45,8 +45,7 @@ class AiDataSource @Inject constructor() {
                 post("${Constants.AI_FUNCTION_BASE_URL}/similarDoubts", payload.toString())
                     .let { JSONObject(it).optInt("count", 0) }
             } catch (e: Exception) {
-                // Mock return 2-3 similar doubts found in knowledge base
-                2
+                0
             }
         }
     }

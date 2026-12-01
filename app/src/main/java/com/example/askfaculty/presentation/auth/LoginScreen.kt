@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
@@ -93,13 +92,13 @@ fun LoginScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
 
     // Student fields
-    var studentId by remember { mutableStateOf("22CS104") }
-    var studentPassword by remember { mutableStateOf("Student@123") }
+    var studentId by remember { mutableStateOf("") }
+    var studentPassword by remember { mutableStateOf("") }
     var studentPasswordVisible by remember { mutableStateOf(false) }
 
     // Faculty fields
-    var facultyId by remember { mutableStateOf("30456") }
-    var facultyPassword by remember { mutableStateOf("Gow@1415") }
+    var facultyId by remember { mutableStateOf("") }
+    var facultyPassword by remember { mutableStateOf("") }
     var facultyPasswordVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.user) {
@@ -509,65 +508,6 @@ fun LoginScreen(
                                 isLoading = uiState.isLoading,
                                 enabled = facultyId.length == 5 && facultyPassword.isNotBlank(),
                             )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(AskFacultySpacing.lg))
-
-                // Demo quick login pills for evaluation
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(AskFacultyRadius.lg),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(AskFacultySpacing.md),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            text = "💡 Quick Test Credentials",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(AskFacultySpacing.xs))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(AskFacultyRadius.sm),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                                modifier = Modifier.clickable {
-                                    selectedTab = 0
-                                    studentId = "22CS104"
-                                    studentPassword = "Student@123"
-                                }
-                            ) {
-                                Text(
-                                    text = "Student: 22CS104",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(AskFacultyRadius.sm),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
-                                modifier = Modifier.clickable {
-                                    selectedTab = 1
-                                    facultyId = "30456"
-                                    facultyPassword = "Gow@1415"
-                                }
-                            ) {
-                                Text(
-                                    text = "Faculty: 30456",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
                         }
                     }
                 }

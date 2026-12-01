@@ -1,8 +1,14 @@
 package com.example.askfaculty.presentation.student
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -37,6 +44,19 @@ fun StudentProfileScreen(
     viewModel: StudentProfileViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = {},
+    )
+    val ensureNotificationPermission: (Boolean, () -> Unit) -> Unit = { enabled, onToggle ->
+        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        onToggle()
+    }
     var showLogoutDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -245,21 +265,33 @@ fun StudentProfileScreen(
                             title = "Faculty Answers & Follow-ups",
                             subtitle = "Instant alert when faculty replies to your doubt",
                             checked = uiState.notificationPrefs.doubtReplies,
-                            onCheckedChange = { viewModel.toggleNotificationPref("doubtReplies", it) },
+                            onCheckedChange = { enabled ->
+                                ensureNotificationPermission(enabled) {
+                                    viewModel.toggleNotificationPref("doubtReplies", enabled)
+                                }
+                            },
                         )
                         HorizontalDivider(modifier = Modifier.padding(vertical = AskFacultySpacing.xs))
                         NotificationToggleRow(
                             title = "Space Announcements",
                             subtitle = "Notifications from professors in joined spaces",
                             checked = uiState.notificationPrefs.communityAnnouncements,
-                            onCheckedChange = { viewModel.toggleNotificationPref("communityAnnouncements", it) },
+                            onCheckedChange = { enabled ->
+                                ensureNotificationPermission(enabled) {
+                                    viewModel.toggleNotificationPref("communityAnnouncements", enabled)
+                                }
+                            },
                         )
                         HorizontalDivider(modifier = Modifier.padding(vertical = AskFacultySpacing.xs))
                         NotificationToggleRow(
                             title = "New Subject Materials",
                             subtitle = "Alerts when study notes or slides are uploaded",
                             checked = uiState.notificationPrefs.newResources,
-                            onCheckedChange = { viewModel.toggleNotificationPref("newResources", it) },
+                            onCheckedChange = { enabled ->
+                                ensureNotificationPermission(enabled) {
+                                    viewModel.toggleNotificationPref("newResources", enabled)
+                                }
+                            },
                         )
                     }
                 }

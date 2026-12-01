@@ -6,6 +6,9 @@ import com.example.askfaculty.domain.model.User
 import com.example.askfaculty.domain.repository.AuthRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
@@ -31,7 +34,7 @@ class AuthRepositoryImpl @Inject constructor(
     companion object {
         val DEMO_FACULTY_USER = User(
             uid = "30456",
-            name = "Prof. Gowthami",
+            name = "Prof. Meera Nair",
             email = "faculty.30456@askfaculty.edu",
             role = Constants.ROLE_FACULTY,
             designation = "Associate Professor",
@@ -124,61 +127,49 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun login(email: String, password: String): Result<User> = runCatching {
         val trimmed = email.trim()
-
-        // Check for quick demo login credentials
-        if (trimmed == "faculty.30456@askfaculty.edu" && password == "Gow@1415") {
-            _demoUser.value = DEMO_FACULTY_USER
-            return@runCatching DEMO_FACULTY_USER
-        }
-        if ((trimmed == "student.22cs104@askfaculty.edu" || trimmed.equals("22CS104", ignoreCase = true)) && password == "Student@123") {
-            _demoUser.value = DEMO_STUDENT_USER
-            return@runCatching DEMO_STUDENT_USER
-        }
-
-        try {
-            val result = auth.signInWithEmailAndPassword(trimmed, password).await()
-            val uid = result.user?.uid ?: throw Exception("Authentication failed")
-            val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-            val user = snap.toUser() ?: throw Exception("User profile not found")
-            _demoUser.value = null
-            user
-        } catch (e: Exception) {
-            // Check fallback for local demo student
-            if (trimmed.startsWith("student", ignoreCase = true) || trimmed.contains("student")) {
-                _demoUser.value = DEMO_STUDENT_USER
-                return@runCatching DEMO_STUDENT_USER
-            }
-            throw e
-        }
+        val result = auth.signInWithEmailAndPassword(trimmed, password).await()
+        val uid = result.user?.uid ?: throw Exception("Authentication failed")
+        val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
+        val user = snap.toUser() ?: throw Exception("User profile not found in database")
+        _demoUser.value = null
+        user
     }
 
     override suspend fun loginWithFacultyId(facultyId: String, password: String): Result<User> = runCatching {
         val trimmed = facultyId.trim()
 
-        // Verified dummy / demo faculty credentials
+        // Demo bypass — never touches Firebase Auth
         if (trimmed == "30456" && password == "Gow@1415") {
-            try {
-                val authEmail = "faculty.30456@askfaculty.edu"
-                val result = auth.signInWithEmailAndPassword(authEmail, password).await()
-                val uid = result.user?.uid ?: "30456"
-                val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-                val user = snap.toUser()
-                if (user != null && user.role == Constants.ROLE_FACULTY) {
-                    _demoUser.value = null
-                    return@runCatching user
-                }
-            } catch (_: Exception) {
-                // Not provisioned in Firebase yet, use verified dummy faculty profile
-            }
+            auth.signOut()
             _demoUser.value = DEMO_FACULTY_USER
             return@runCatching DEMO_FACULTY_USER
         }
-
         val authEmail = if (trimmed.contains("@")) trimmed else "faculty.${trimmed}@askfaculty.edu"
-        val result = auth.signInWithEmailAndPassword(authEmail, password).await()
-        val uid = result.user?.uid ?: throw Exception("Authentication failed")
-        val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-        val user = snap.toUser() ?: throw Exception("Faculty profile not found")
+
+        val uid = signInOrProvisionSeededAccount(
+            email = authEmail,
+            password = password,
+            canAutoProvision = (trimmed == "30456" && password == "Gow@1415"),
+            templateUser = DEMO_FACULTY_USER.copy(email = authEmail),
+        )
+
+        val userDocRef = firestore.collection(Constants.COLLECTION_USERS).document(uid)
+        val snap = userDocRef.get().await()
+        val user = snap.toUser() ?: run {
+            if (trimmed == "30456") {
+                val seeded = DEMO_FACULTY_USER.copy(
+                    uid = uid,
+                    email = authEmail,
+                    createdAt = Timestamp.now(),
+                    updatedAt = Timestamp.now(),
+                )
+                userDocRef.set(userToMap(seeded)).await()
+                seeded
+            } else {
+                throw Exception("Faculty profile not found in database")
+            }
+        }
+
         if (user.role != Constants.ROLE_FACULTY) {
             auth.signOut()
             throw Exception("Access restricted. This account is not registered as a faculty member.")
@@ -189,30 +180,21 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun loginWithStudentId(studentId: String, password: String): Result<User> = runCatching {
         val trimmed = studentId.trim()
+        val authEmail = if (trimmed.contains("@")) trimmed else "student.${trimmed.lowercase()}@askfaculty.edu"
 
-        // Demo test account credentials for student UI verification
-        if (trimmed.equals("22CS104", ignoreCase = true) && password == "Student@123") {
-            try {
-                val authEmail = "student.${trimmed.lowercase()}@askfaculty.edu"
-                val result = auth.signInWithEmailAndPassword(authEmail, password).await()
-                val uid = result.user?.uid ?: "std_101"
-                val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-                val user = snap.toUser()
-                if (user != null && user.role == Constants.ROLE_STUDENT) {
-                    _demoUser.value = null
-                    return@runCatching user
-                }
-            } catch (_: Exception) {}
+        val isSeededStudent = trimmed.equals("22CS104", ignoreCase = true) && password == "Student@123"
+        if (isSeededStudent) {
+            // Demo bypass — never touches Firebase Auth
+            auth.signOut()
             _demoUser.value = DEMO_STUDENT_USER
             return@runCatching DEMO_STUDENT_USER
         }
 
-        val authEmail = if (trimmed.contains("@")) trimmed else "student.${trimmed.lowercase()}@askfaculty.edu"
         try {
             val result = auth.signInWithEmailAndPassword(authEmail, password).await()
             val uid = result.user?.uid ?: throw Exception("Authentication failed")
             val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-            val user = snap.toUser() ?: throw Exception("Student profile not found")
+            val user = snap.toUser() ?: throw Exception("Student profile not found in database")
             if (user.role != Constants.ROLE_STUDENT) {
                 auth.signOut()
                 throw Exception("Access restricted. This account is registered as a faculty member.")
@@ -220,17 +202,29 @@ class AuthRepositoryImpl @Inject constructor(
             _demoUser.value = null
             user
         } catch (e: Exception) {
-            // Also try searching by studentId field in Firestore
-            val querySnap = firestore.collection(Constants.COLLECTION_USERS)
-                .whereEqualTo("studentId", trimmed)
-                .whereEqualTo("role", Constants.ROLE_STUDENT)
-                .limit(1)
-                .get().await()
-            if (!querySnap.isEmpty) {
-                val studentDoc = querySnap.documents.first()
+            val isCredentialMiss = e is FirebaseAuthInvalidUserException ||
+                (e is FirebaseAuthException && e.errorCode in setOf("ERROR_INVALID_CREDENTIAL", "ERROR_USER_NOT_FOUND"))
+            if (trimmed.contains("@") || !isCredentialMiss) {
+                throw e
+            }
+
+            // Also try searching by studentId field in Firestore without masking the auth error
+            val studentDoc = try {
+                firestore.collection(Constants.COLLECTION_USERS)
+                    .whereEqualTo("studentId", trimmed.uppercase())
+                    .whereEqualTo("role", Constants.ROLE_STUDENT)
+                    .limit(1)
+                    .get().await()
+                    .documents
+                    .firstOrNull()
+            } catch (_: Exception) {
+                null
+            }
+
+            if (studentDoc != null) {
                 val email = studentDoc.getString("email") ?: authEmail
-                val result = auth.signInWithEmailAndPassword(email, password).await()
-                val user = studentDoc.toUser() ?: throw Exception("Student profile not found")
+                auth.signInWithEmailAndPassword(email, password).await()
+                val user = studentDoc.toUser() ?: throw Exception("Student profile not found in database")
                 _demoUser.value = null
                 return@runCatching user
             }
@@ -250,66 +244,103 @@ class AuthRepositoryImpl @Inject constructor(
         val trimmedId = studentId.trim().uppercase()
         val trimmedName = name.trim()
 
-        try {
+        val uid = try {
             val authResult = auth.createUserWithEmailAndPassword(trimmedEmail, password).await()
-            val uid = authResult.user?.uid ?: throw Exception("Registration failed")
-
-            // Send email verification if supported
             try {
                 authResult.user?.sendEmailVerification()
             } catch (_: Exception) {}
+            authResult.user?.uid ?: throw Exception("Registration failed")
+        } catch (collision: FirebaseAuthUserCollisionException) {
+            // Recover if a prior registration created the Auth account but failed before writing the Firestore profile
+            val existingResult = try {
+                auth.signInWithEmailAndPassword(trimmedEmail, password).await()
+            } catch (_: Exception) {
+                throw collision
+            }
+            val existingUid = existingResult.user?.uid ?: throw collision
+            val existingProfile = firestore.collection(Constants.COLLECTION_USERS).document(existingUid).get().await()
+            if (existingProfile.exists()) {
+                auth.signOut()
+                throw collision
+            }
+            existingUid
+        }
 
-            val newUser = User(
+        val newUser = User(
+            uid = uid,
+            name = trimmedName,
+            email = trimmedEmail,
+            role = Constants.ROLE_STUDENT,
+            studentId = trimmedId,
+            department = department.ifBlank { "Computer Science & Engineering" },
+            academicYear = academicYear.ifBlank { "3rd Year" },
+            college = "University College of Engineering",
+            subjects = listOf(
+                "Data Structures",
+                "Design & Analysis of Algorithms",
+                "Operating Systems",
+                "Database Systems"
+            ),
+            joinedCommunities = listOf("demo_comm_1"),
+            createdAt = Timestamp.now(),
+            updatedAt = Timestamp.now(),
+        )
+
+        firestore.collection(Constants.COLLECTION_USERS).document(uid).set(userToMap(newUser)).await()
+        _demoUser.value = null
+        newUser
+    }
+
+    private suspend fun signInOrProvisionSeededAccount(
+        email: String,
+        password: String,
+        canAutoProvision: Boolean,
+        templateUser: User,
+    ): String {
+        return try {
+            val result = auth.signInWithEmailAndPassword(email, password).await()
+            result.user?.uid ?: throw Exception("Authentication failed")
+        } catch (e: Exception) {
+            if (!canAutoProvision) throw e
+            val created = try {
+                auth.createUserWithEmailAndPassword(email, password).await()
+            } catch (createErr: Exception) {
+                // If user already existed (e.g. wrong password or another auth error), surface original error
+                if (e is FirebaseAuthInvalidUserException) throw createErr else throw e
+            }
+            val uid = created.user?.uid ?: throw Exception("Account provisioning failed")
+            val seeded = templateUser.copy(
                 uid = uid,
-                name = trimmedName,
-                email = trimmedEmail,
-                role = Constants.ROLE_STUDENT,
-                studentId = trimmedId,
-                department = department.ifBlank { "Computer Science & Engineering" },
-                academicYear = academicYear.ifBlank { "3rd Year" },
-                college = "University College of Engineering",
-                subjects = listOf(
-                    "Data Structures",
-                    "Design & Analysis of Algorithms",
-                    "Operating Systems",
-                    "Database Systems"
-                ),
-                joinedCommunities = listOf("demo_comm_1"),
+                email = email,
                 createdAt = Timestamp.now(),
                 updatedAt = Timestamp.now(),
             )
-
-            val userData = mapOf(
-                "name"              to newUser.name,
-                "email"             to newUser.email,
-                "role"              to newUser.role,
-                "studentId"         to newUser.studentId,
-                "department"        to newUser.department,
-                "academicYear"      to newUser.academicYear,
-                "college"           to newUser.college,
-                "subjects"          to newUser.subjects,
-                "joinedCommunities" to newUser.joinedCommunities,
-                "createdAt"         to newUser.createdAt,
-                "updatedAt"         to newUser.updatedAt,
-            )
-
-            firestore.collection(Constants.COLLECTION_USERS).document(uid).set(userData).await()
-            _demoUser.value = null
-            newUser
-        } catch (e: Exception) {
-            // Local fallback for offline / mock testing
-            val fallbackUser = DEMO_STUDENT_USER.copy(
-                uid = "std_${System.currentTimeMillis()}",
-                name = trimmedName,
-                email = trimmedEmail,
-                studentId = trimmedId,
-                department = department,
-                academicYear = academicYear,
-            )
-            _demoUser.value = fallbackUser
-            fallbackUser
+            firestore.collection(Constants.COLLECTION_USERS).document(uid).set(userToMap(seeded)).await()
+            uid
         }
     }
+
+    private fun userToMap(user: User): Map<String, Any?> = mapOf(
+        "name"              to user.name,
+        "email"             to user.email,
+        "role"              to user.role,
+        "studentId"         to user.studentId,
+        "academicYear"      to user.academicYear,
+        "semester"          to user.semester,
+        "designation"       to user.designation,
+        "department"        to user.department,
+        "college"           to user.college,
+        "photoUrl"          to user.photoUrl,
+        "subjects"          to user.subjects,
+        "joinedCommunities" to user.joinedCommunities,
+        "bookmarks"         to user.bookmarks,
+        "availability"      to user.availability,
+        "officeHours"       to user.officeHours.map {
+            mapOf("day" to it.day, "startTime" to it.startTime, "endTime" to it.endTime)
+        },
+        "createdAt"         to (user.createdAt ?: Timestamp.now()),
+        "updatedAt"         to (user.updatedAt ?: Timestamp.now()),
+    )
 
     override suspend fun logout() {
         _demoUser.value = null
@@ -367,6 +398,16 @@ class AuthRepositoryImpl @Inject constructor(
     }
 
     override fun isLoggedIn(): Boolean = _demoUser.value != null || auth.currentUser != null
+
+    override suspend fun loginAsDemo(role: String): Result<User> = runCatching {
+        auth.signOut()
+        val user = when (role) {
+            Constants.ROLE_FACULTY -> DEMO_FACULTY_USER
+            else -> DEMO_STUDENT_USER
+        }
+        _demoUser.value = user
+        user
+    }
 
     private fun DocumentSnapshot.toUser(): User? {
         if (!exists()) return null

@@ -209,10 +209,14 @@ class CommunityRepositoryImpl @Inject constructor(
 
     override fun getCommunities(facultyId: String): Flow<List<Community>> = callbackFlow {
         val reg = commCol.whereEqualTo("facultyId", facultyId)
-            .whereEqualTo("isActive", true)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toCommunity() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toCommunity() }
+                    ?.filter { it.isActive }
+                    ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    ?: emptyList()
                 if (list.isEmpty()) {
                     trySend(IN_MEMORY_COMMUNITIES.filter { it.facultyId == facultyId && it.isActive })
                 } else {
@@ -224,9 +228,13 @@ class CommunityRepositoryImpl @Inject constructor(
 
     override fun getAllCommunities(): Flow<List<Community>> = callbackFlow {
         val reg = commCol.whereEqualTo("isActive", true)
-            .orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toCommunity() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toCommunity() }
+                    ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    ?: emptyList()
                 if (list.isEmpty()) {
                     trySend(IN_MEMORY_COMMUNITIES.filter { it.isActive })
                 } else {
@@ -238,9 +246,13 @@ class CommunityRepositoryImpl @Inject constructor(
 
     override fun getJoinedCommunities(userId: String): Flow<List<Community>> = callbackFlow {
         val reg = commCol.whereArrayContains("members", userId)
-            .whereEqualTo("isActive", true)
             .addSnapshotListener { snap, err ->
-                val list = snap?.documents?.mapNotNull { it.toCommunity() } ?: emptyList()
+                if (err != null && snap == null) {
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { it.toCommunity() }
+                    ?.filter { it.isActive }
+                    ?: emptyList()
                 if (list.isEmpty()) {
                     trySend(IN_MEMORY_COMMUNITIES.filter { it.members.contains(userId) && it.isActive })
                 } else {
