@@ -7,16 +7,21 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function userDocExists() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
     function getUserData() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
     function isFaculty() {
-      return isAuthenticated() && getUserData().role == 'FACULTY';
+      return userDocExists() && getUserData().role == 'FACULTY';
     }
 
     function isStudent() {
-      return isAuthenticated() && getUserData().role == 'STUDENT';
+      return userDocExists() && getUserData().role == 'STUDENT';
     }
 
     function isOwner(uid) {
@@ -39,16 +44,18 @@ service cloud.firestore {
       allow create: if isStudent();
       allow update: if isFaculty() ||
         (isStudent() && resource.data.studentId == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']));
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'messageCount', 'updatedAt', 'resolvedAt', 'reopenReason']));
       allow delete: if false;
 
       // Messages subcollection
       match /messages/{messageId} {
         allow read: if isFaculty() ||
+          (isAuthenticated() && get(/databases/$(database)/documents/doubts/$(doubtId)).data.isPrivate == false) ||
           (isStudent() && get(/databases/$(database)/documents/doubts/$(doubtId)).data.studentId == request.auth.uid);
         allow create: if isFaculty() ||
           (isStudent() && get(/databases/$(database)/documents/doubts/$(doubtId)).data.studentId == request.auth.uid);
-        allow update: if isFaculty();
+        allow update: if isFaculty() ||
+          (isAuthenticated() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isHelpful']));
         allow delete: if false;
       }
     }
@@ -57,17 +64,27 @@ service cloud.firestore {
     match /communities/{communityId} {
       allow read: if isAuthenticated();
       allow create: if isFaculty();
-      allow update: if isFaculty() && resource.data.facultyId == request.auth.uid;
+      allow update: if (isFaculty() && resource.data.facultyId == request.auth.uid) ||
+        (isAuthenticated() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberCount', 'updatedAt']));
       allow delete: if false;
 
       // Posts subcollection
       match /posts/{postId} {
         allow read: if isAuthenticated();
         allow create: if isAuthenticated();
-        allow update: if isFaculty() &&
-          get(/databases/$(database)/documents/communities/$(communityId)).data.facultyId == request.auth.uid;
+        allow update: if (isFaculty() &&
+          get(/databases/$(database)/documents/communities/$(communityId)).data.facultyId == request.auth.uid) ||
+          (isAuthenticated() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['helpfulCount'])) ||
+          (isAuthenticated() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount', 'updatedAt']));
         allow delete: if isFaculty() &&
           get(/databases/$(database)/documents/communities/$(communityId)).data.facultyId == request.auth.uid;
+
+        // Post replies subcollection
+        match /replies/{replyId} {
+          allow read: if isAuthenticated();
+          allow create: if isAuthenticated();
+          allow update, delete: if isFaculty();
+        }
       }
 
       // Resources subcollection

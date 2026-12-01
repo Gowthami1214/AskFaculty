@@ -11,6 +11,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
@@ -103,24 +104,30 @@ class AuthRepositoryImpl @Inject constructor(
             flowOf<User?>(demo)
         } else {
             callbackFlow<User?> {
+                var userDocReg: ListenerRegistration? = null
                 val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                    userDocReg?.remove()
+                    userDocReg = null
                     val fbUser = firebaseAuth.currentUser
                     if (fbUser == null) {
                         trySend(null)
                     } else {
-                        firestore.collection(Constants.COLLECTION_USERS)
+                        userDocReg = firestore.collection(Constants.COLLECTION_USERS)
                             .document(fbUser.uid)
-                            .get()
-                            .addOnSuccessListener { snap ->
-                                trySend(snap.toUser())
-                            }
-                            .addOnFailureListener {
-                                trySend(null)
+                            .addSnapshotListener { snap, err ->
+                                if (err != null && snap == null) {
+                                    trySend(null)
+                                    return@addSnapshotListener
+                                }
+                                trySend(snap?.toUser())
                             }
                     }
                 }
                 auth.addAuthStateListener(listener)
-                awaitClose { auth.removeAuthStateListener(listener) }
+                awaitClose {
+                    userDocReg?.remove()
+                    auth.removeAuthStateListener(listener)
+                }
             }
         }
     }
@@ -137,21 +144,24 @@ class AuthRepositoryImpl @Inject constructor(
 
     override suspend fun loginWithFacultyId(facultyId: String, password: String): Result<User> = runCatching {
         val trimmed = facultyId.trim()
-
-        // Demo bypass — never touches Firebase Auth
-        if (trimmed == "30456" && password == "Gow@1415") {
-            auth.signOut()
-            _demoUser.value = DEMO_FACULTY_USER
-            return@runCatching DEMO_FACULTY_USER
-        }
+        val isSeededFaculty = trimmed == "30456" && password == "Gow@1415"
         val authEmail = if (trimmed.contains("@")) trimmed else "faculty.${trimmed}@askfaculty.edu"
 
-        val uid = signInOrProvisionSeededAccount(
-            email = authEmail,
-            password = password,
-            canAutoProvision = (trimmed == "30456" && password == "Gow@1415"),
-            templateUser = DEMO_FACULTY_USER.copy(email = authEmail),
-        )
+        val uid = try {
+            signInOrProvisionSeededAccount(
+                email = authEmail,
+                password = password,
+                canAutoProvision = isSeededFaculty,
+                templateUser = DEMO_FACULTY_USER.copy(email = authEmail),
+            )
+        } catch (e: Exception) {
+            if (isSeededFaculty) {
+                auth.signOut()
+                _demoUser.value = DEMO_FACULTY_USER
+                return@runCatching DEMO_FACULTY_USER
+            }
+            throw e
+        }
 
         val userDocRef = firestore.collection(Constants.COLLECTION_USERS).document(uid)
         val snap = userDocRef.get().await()
@@ -184,10 +194,22 @@ class AuthRepositoryImpl @Inject constructor(
 
         val isSeededStudent = trimmed.equals("22CS104", ignoreCase = true) && password == "Student@123"
         if (isSeededStudent) {
-            // Demo bypass — never touches Firebase Auth
-            auth.signOut()
-            _demoUser.value = DEMO_STUDENT_USER
-            return@runCatching DEMO_STUDENT_USER
+            return@runCatching try {
+                val uid = signInOrProvisionSeededAccount(
+                    email = authEmail,
+                    password = password,
+                    canAutoProvision = true,
+                    templateUser = DEMO_STUDENT_USER.copy(email = authEmail),
+                )
+                val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
+                val user = snap.toUser() ?: DEMO_STUDENT_USER.copy(uid = uid, email = authEmail)
+                _demoUser.value = null
+                user
+            } catch (_: Exception) {
+                auth.signOut()
+                _demoUser.value = DEMO_STUDENT_USER
+                DEMO_STUDENT_USER
+            }
         }
 
         try {

@@ -61,6 +61,7 @@ class NotificationRepositoryImpl @Inject constructor(
             .whereEqualTo("recipientId", userId)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(if (userId == "30456") DEMO_NOTIFICATIONS else emptyList())
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toNotification() }
@@ -95,6 +96,7 @@ class NotificationRepositoryImpl @Inject constructor(
         val reg = notifCol.whereEqualTo("recipientId", userId)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(if (userId == "30456") 1 else 0)
                     return@addSnapshotListener
                 }
                 val count = snap?.documents?.count { it.getBoolean("isRead") == false } ?: 0

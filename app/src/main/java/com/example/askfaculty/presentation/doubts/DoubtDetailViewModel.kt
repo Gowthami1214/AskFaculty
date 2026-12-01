@@ -33,6 +33,7 @@ data class DoubtDetailUiState(
     val currentUserRole: String = Constants.ROLE_FACULTY,
     val currentUserId: String = "",
     val error: String? = null,
+    val actionError: String? = null,
     val aiSummary: String = "",
     val aiSuggestedResponse: String = "",
     val isAiLoading: Boolean = false,
@@ -79,11 +80,16 @@ class DoubtDetailViewModel @Inject constructor(
         }
     }
 
+    fun retry() {
+        _uiState.update { it.copy(isLoading = true, error = null) }
+        loadDoubt()
+    }
+
     private fun loadDoubt() {
         viewModelScope.launch {
             doubtRepository.getDoubt(doubtId).fold(
                 onSuccess = { doubt ->
-                    _uiState.update { it.copy(doubt = doubt, isLoading = false) }
+                    _uiState.update { it.copy(doubt = doubt, isLoading = false, error = null) }
                 },
                 onFailure = {
                     _uiState.update {
@@ -109,6 +115,8 @@ class DoubtDetailViewModel @Inject constructor(
     }
 
     fun clearAttachment() = _uiState.update { it.copy(attachmentUri = null, attachmentName = "", attachmentType = "") }
+
+    fun clearActionError() = _uiState.update { it.copy(actionError = null) }
 
     fun sendReply() {
         val state = _uiState.value
@@ -168,9 +176,15 @@ class DoubtDetailViewModel @Inject constructor(
                     }
                     loadDoubt()
                 },
-                onFailure = {
+                onFailure = { err ->
+                    val detail = err.localizedMessage?.takeIf { it.isNotBlank() }
+                    val msg = if (detail != null) {
+                        "Failed to send reply: $detail"
+                    } else {
+                        "Failed to send reply. Please try again."
+                    }
                     _uiState.update {
-                        it.copy(isReplying = false, error = "Failed to send reply. Please try again.")
+                        it.copy(isReplying = false, actionError = msg)
                     }
                 }
             )
@@ -205,7 +219,11 @@ class DoubtDetailViewModel @Inject constructor(
         viewModelScope.launch {
             doubtRepository.markDoubtResolvedByStudent(doubtId).fold(
                 onSuccess = { loadDoubt() },
-                onFailure = { _uiState.update { it.copy(error = "Failed to mark as resolved.") } }
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(actionError = err.localizedMessage ?: "Failed to mark as resolved.")
+                    }
+                }
             )
         }
     }
@@ -217,7 +235,11 @@ class DoubtDetailViewModel @Inject constructor(
                     _uiState.update { it.copy(showReopenDialog = false) }
                     loadDoubt()
                 },
-                onFailure = { _uiState.update { it.copy(error = "Failed to reopen doubt.") } }
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(actionError = err.localizedMessage ?: "Failed to reopen doubt.")
+                    }
+                }
             )
         }
     }
@@ -228,7 +250,11 @@ class DoubtDetailViewModel @Inject constructor(
         viewModelScope.launch {
             doubtRepository.updateDoubtStatus(doubtId, status).fold(
                 onSuccess = { loadDoubt() },
-                onFailure = { _uiState.update { it.copy(error = "Failed to update status.") } }
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(actionError = err.localizedMessage ?: "Failed to update status.")
+                    }
+                }
             )
         }
     }
@@ -237,7 +263,11 @@ class DoubtDetailViewModel @Inject constructor(
         viewModelScope.launch {
             doubtRepository.updateDoubtPriority(doubtId, priority).fold(
                 onSuccess = { loadDoubt() },
-                onFailure = { _uiState.update { it.copy(error = "Failed to update priority.") } }
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(actionError = err.localizedMessage ?: "Failed to update priority.")
+                    }
+                }
             )
         }
     }
@@ -248,12 +278,14 @@ class DoubtDetailViewModel @Inject constructor(
             _uiState.update { it.copy(isAiLoading = true, showAiPanel = true) }
             aiDataSource.getQuestionSummary(question).fold(
                 onSuccess = { summary ->
-                    val finalSummary = if (summary.isNotBlank()) summary else generateFallbackSummary(question)
-                    _uiState.update { it.copy(isAiLoading = false, aiSummary = finalSummary) }
+                    _uiState.update { it.copy(isAiLoading = false, aiSummary = summary) }
                 },
-                onFailure = {
+                onFailure = { err ->
                     _uiState.update {
-                        it.copy(isAiLoading = false, aiSummary = generateFallbackSummary(question))
+                        it.copy(
+                            isAiLoading = false,
+                            actionError = err.localizedMessage ?: "Failed to summarize with Groq AI.",
+                        )
                     }
                 }
             )
@@ -261,18 +293,20 @@ class DoubtDetailViewModel @Inject constructor(
     }
 
     fun generateSuggestedResponse() {
-        val question = _uiState.value.doubt?.question ?: return
-        val context = _uiState.value.doubt?.let { "${it.subject} - ${it.topic}" } ?: ""
+        val doubt = _uiState.value.doubt ?: return
+        val context = "${doubt.subject} - ${doubt.topic}"
         viewModelScope.launch {
             _uiState.update { it.copy(isAiLoading = true) }
-            aiDataSource.getSuggestedResponse(question, context).fold(
+            aiDataSource.getSuggestedResponse(doubt.question, context).fold(
                 onSuccess = { response ->
-                    val finalResp = if (response.isNotBlank()) response else generateFallbackResponse(question, context)
-                    _uiState.update { it.copy(isAiLoading = false, aiSuggestedResponse = finalResp) }
+                    _uiState.update { it.copy(isAiLoading = false, aiSuggestedResponse = response) }
                 },
-                onFailure = {
+                onFailure = { err ->
                     _uiState.update {
-                        it.copy(isAiLoading = false, aiSuggestedResponse = generateFallbackResponse(question, context))
+                        it.copy(
+                            isAiLoading = false,
+                            actionError = err.localizedMessage ?: "Failed to generate draft with Groq AI.",
+                        )
                     }
                 }
             )
@@ -286,12 +320,4 @@ class DoubtDetailViewModel @Inject constructor(
     fun toggleAiPanel() = _uiState.update { it.copy(showAiPanel = !it.showAiPanel) }
 
     fun clearError() = _uiState.update { it.copy(error = null) }
-
-    private fun generateFallbackSummary(q: String): String {
-        return "Core Concept: The question investigates theoretical and practical performance distinctions. Key aspects include runtime complexity bounds, memory access locality, and operational trade-offs."
-    }
-
-    private fun generateFallbackResponse(q: String, ctx: String): String {
-        return "Regarding this topic: When evaluating algorithmic behavior, remember that asymptotic O(...) bounds reflect worst-case growth rates at scale, whereas small-to-medium benchmarks are heavily influenced by CPU cache line hit ratios, pointer indirection costs, and CPU branch prediction."
-    }
 }

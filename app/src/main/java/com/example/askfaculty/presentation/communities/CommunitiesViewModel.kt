@@ -6,6 +6,7 @@ import com.example.askfaculty.domain.model.Community
 import com.example.askfaculty.domain.repository.AuthRepository
 import com.example.askfaculty.domain.repository.CommunityRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -16,6 +17,7 @@ data class CommunitiesUiState(
     val error: String? = null,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class CommunitiesViewModel @Inject constructor(
     private val authRepository: AuthRepository,
@@ -27,13 +29,22 @@ class CommunitiesViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            authRepository.currentUser.filterNotNull().collect { user ->
-                communityRepository.getCommunities(user.uid).collect { communities ->
+            authRepository.currentUser
+                .filterNotNull()
+                .distinctUntilChangedBy { it.uid }
+                .flatMapLatest { user ->
+                    communityRepository.getCommunities(user.uid)
+                }
+                .catch {
+                    _uiState.update {
+                        it.copy(isLoading = false, error = "Unable to load communities.")
+                    }
+                }
+                .collect { communities ->
                     _uiState.update {
                         it.copy(isLoading = false, communities = communities, error = null)
                     }
                 }
-            }
         }
     }
 }

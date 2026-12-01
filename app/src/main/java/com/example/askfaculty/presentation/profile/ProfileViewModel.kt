@@ -32,6 +32,7 @@ class ProfileViewModel @Inject constructor(
                 if (user == null) {
                     _uiState.update { it.copy(isLoading = false, user = null) }
                 } else {
+                    _uiState.update { it.copy(isLoading = false, user = user) }
                     profileRepository.getUserProfile(user.uid).fold(
                         onSuccess = { profile -> _uiState.update { it.copy(isLoading = false, user = profile) } },
                         onFailure = { _uiState.update { it.copy(isLoading = false, user = user) } }

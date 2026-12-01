@@ -48,19 +48,15 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             doubtRepository.getDashboardStats(facultyId).fold(
                 onSuccess = { baseStats ->
-                    // Get community count
-                    communityRepository.getCommunities(facultyId)
-                        .take(1)
-                        .collect { communities ->
-                            _uiState.update {
-                                it.copy(
-                                    stats = baseStats.copy(activeCommunities = communities.size),
-                                    isLoading = false,
-                                )
-                            }
-                        }
+                    _uiState.update {
+                        it.copy(
+                            stats = baseStats,
+                            isLoading = false,
+                            error = null,
+                        )
+                    }
                 },
-                onFailure = { e ->
+                onFailure = {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -69,6 +65,17 @@ class HomeViewModel @Inject constructor(
                     }
                 }
             )
+        }
+
+        // Active communities count (non-blocking)
+        viewModelScope.launch {
+            communityRepository.getCommunities(facultyId)
+                .catch { /* keep existing count */ }
+                .collect { communities ->
+                    _uiState.update {
+                        it.copy(stats = it.stats.copy(activeCommunities = communities.size))
+                    }
+                }
         }
 
         // Priority doubts

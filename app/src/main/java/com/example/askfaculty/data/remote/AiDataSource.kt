@@ -1,8 +1,9 @@
 package com.example.askfaculty.data.remote
 
-import com.example.askfaculty.core.util.Constants
+import com.example.askfaculty.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -10,177 +11,136 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Calls secure Cloud Functions for AI features.
- * No API keys are stored in the APK — all AI processing happens server-side.
+ * Calls the Groq Chat Completions API for AI-powered doubt analysis,
+ * faculty draft generation, and student study assistance.
  */
 @Singleton
 class AiDataSource @Inject constructor() {
 
+    companion object {
+        private const val GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+        private const val GROQ_MODEL = "openai/gpt-oss-120b"
+    }
+
     suspend fun getSuggestedResponse(question: String, context: String): Result<String> = runCatching {
-        withContext(Dispatchers.IO) {
-            val payload = JSONObject().apply {
-                put("question", question)
-                put("context", context)
-            }
-            post("${Constants.AI_FUNCTION_BASE_URL}/suggestResponse", payload.toString())
-                .let { JSONObject(it).optString("response", "") }
-        }
-    }
-
-    suspend fun getQuestionSummary(question: String): Result<String> = runCatching {
-        withContext(Dispatchers.IO) {
-            val payload = JSONObject().apply { put("question", question) }
-            post("${Constants.AI_FUNCTION_BASE_URL}/summarizeQuestion", payload.toString())
-                .let { JSONObject(it).optString("summary", "") }
-        }
-    }
-
-    suspend fun getSimilarDoubts(topic: String, facultyId: String): Result<Int> = runCatching {
-        withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply {
-                    put("topic", topic)
-                    put("facultyId", facultyId)
-                }
-                post("${Constants.AI_FUNCTION_BASE_URL}/similarDoubts", payload.toString())
-                    .let { JSONObject(it).optInt("count", 0) }
-            } catch (e: Exception) {
-                0
-            }
-        }
-    }
-
-    suspend fun explainConcept(topic: String, context: String): Result<String> = runCatching {
-        withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply {
-                    put("topic", topic)
-                    put("context", context)
-                }
-                val resp = post("${Constants.AI_FUNCTION_BASE_URL}/explainConcept", payload.toString())
-                val res = JSONObject(resp).optString("explanation", "")
-                if (res.isNotBlank()) res else generateFallbackConceptExplanation(topic, context)
-            } catch (e: Exception) {
-                generateFallbackConceptExplanation(topic, context)
-            }
-        }
-    }
-
-    suspend fun generateStudyNotes(subject: String, topic: String): Result<String> = runCatching {
-        withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply {
-                    put("subject", subject)
-                    put("topic", topic)
-                }
-                val resp = post("${Constants.AI_FUNCTION_BASE_URL}/generateNotes", payload.toString())
-                val res = JSONObject(resp).optString("notes", "")
-                if (res.isNotBlank()) res else generateFallbackNotes(subject, topic)
-            } catch (e: Exception) {
-                generateFallbackNotes(subject, topic)
-            }
-        }
-    }
-
-    suspend fun generatePracticeQuestions(subject: String, topic: String): Result<List<String>> = runCatching {
-        withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply {
-                    put("subject", subject)
-                    put("topic", topic)
-                }
-                val resp = post("${Constants.AI_FUNCTION_BASE_URL}/generateQuestions", payload.toString())
-                val jsonArr = JSONObject(resp).optJSONArray("questions")
-                if (jsonArr != null && jsonArr.length() > 0) {
-                    val list = mutableListOf<String>()
-                    for (i in 0 until jsonArr.length()) list.add(jsonArr.getString(i))
-                    list
-                } else generateFallbackQuestions(subject, topic)
-            } catch (e: Exception) {
-                generateFallbackQuestions(subject, topic)
-            }
-        }
-    }
-
-    suspend fun rephraseQuestion(question: String): Result<String> = runCatching {
-        withContext(Dispatchers.IO) {
-            try {
-                val payload = JSONObject().apply { put("question", question) }
-                val resp = post("${Constants.AI_FUNCTION_BASE_URL}/rephraseQuestion", payload.toString())
-                val res = JSONObject(resp).optString("rephrased", "")
-                if (res.isNotBlank()) res else generateFallbackRephrase(question)
-            } catch (e: Exception) {
-                generateFallbackRephrase(question)
-            }
-        }
-    }
-
-    private fun generateFallbackConceptExplanation(topic: String, context: String): String {
-        return """
-            💡 Conceptual Breakdown: $topic
-            
-            1. Core Principle:
-            In computer science and engineering, $topic addresses fundamental computational and systemic trade-offs between space complexity, time complexity, and architectural consistency.
-            
-            2. Key Mathematical / Analytical Insight:
-            When evaluating $topic, notice how invariant properties are preserved across state transitions. Standard operations run within logarithmic or linear bounds, depending on structural rebalancing.
-            
-            3. Common Exam / Practical Pitfall:
-            Students frequently confuse worst-case asymptotic bounds O(f(n)) with average-case runtime. Ensure you verify base-case conditions and pointer or memory management constraints.
-            
-            👉 Need personalized academic assistance? Use the "Escalate to Faculty" button below to submit your specific question directly to your professor.
-        """.trimIndent()
-    }
-
-    private fun generateFallbackNotes(subject: String, topic: String): String {
-        return """
-            📘 Quick Revision Notes: $subject - $topic
-            
-            • Essential Definitions:
-              - Definition 1: Foundational semantics and state definitions governing $topic.
-              - Invariants: Properties that remain strictly invariant during execution.
-            
-            • Algorithmic & Design Steps:
-              1. Initialization: Set up initial pointers, accumulators, or memory allocations.
-              2. Loop / Recurrence Step: Process input elements maintaining loop invariants.
-              3. Termination & Verification: Validate boundary termination criteria.
-            
-            • Performance Summary:
-              - Time Complexity: O(log n) to O(n log n) for standard structured operations.
-              - Space Complexity: O(1) auxiliary, or O(n) when memoization/tabular storage is utilized.
-            
-            • Faculty Recommendation:
-              Review textbook problem sets and previous semester exam questions related to $topic.
-        """.trimIndent()
-    }
-
-    private fun generateFallbackQuestions(subject: String, topic: String): List<String> {
-        return listOf(
-            "Q1: What is the primary time complexity bound for searching/operating in $topic under worst-case scenarios, and what algorithmic property guarantees this?",
-            "Q2: How does $topic preserve memory locality and cache hierarchy efficiency compared to alternative linear data structures?",
-            "Q3: Explain the base-case recurrence relation governing $topic and prove its asymptotic convergence using the Master Theorem.",
-            "Q4: In practical systems design, what trade-offs exist between space overhead and query latency for $topic?"
+        callGroq(
+            systemPrompt = "You are a helpful university faculty teaching assistant. Draft a clear, accurate, concise academic explanation in response to the student's doubt. Include key principles, trade-offs or steps where helpful. Output plain text only — do not use Markdown formatting such as #, *, **, _, `, ---, or - [ ].",
+            userPrompt = "Subject/Topic: $context\n\nStudent Doubt:\n$question",
         )
     }
 
-    private fun generateFallbackRephrase(question: String): String {
-        val trimmed = question.trim()
-        return if (trimmed.endsWith("?")) {
-            "Could faculty clarify the underlying mechanics and edge-case behaviors of: $trimmed Specifically, what are the best-practice trade-offs and complexity bounds involved?"
-        } else {
-            "Could faculty provide a conceptual and technical explanation of: $trimmed? Specifically, what are the standard constraints and real-world implications?"
-        }
+    suspend fun getQuestionSummary(question: String): Result<String> = runCatching {
+        callGroq(
+            systemPrompt = "You are an academic teaching assistant. Summarize the student's question in 2-3 crisp sentences highlighting the core concept and what the student is asking for. Output plain text only — no Markdown symbols like # or *.",
+            userPrompt = question,
+        )
     }
 
-    private fun post(urlString: String, body: String): String {
-        val url = URL(urlString)
-        val conn = url.openConnection() as HttpURLConnection
-        conn.requestMethod = "POST"
-        conn.setRequestProperty("Content-Type", "application/json")
-        conn.doOutput = true
-        conn.connectTimeout = 10_000
-        conn.readTimeout = 15_000
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        return conn.inputStream.bufferedReader().readText()
+    suspend fun getSimilarDoubts(topic: String, facultyId: String): Result<Int> = runCatching {
+        0
+    }
+
+    suspend fun explainConcept(topic: String, context: String): Result<String> = runCatching {
+        callGroq(
+            systemPrompt = "You are an expert university tutor. Provide a structured, clear explanation of the concept with core principles, key analytical insights, and common pitfalls. Output plain text only — do not use Markdown symbols such as #, *, **, _, `, or ---.",
+            userPrompt = "Subject: $context\nTopic: $topic",
+        )
+    }
+
+    suspend fun generateStudyNotes(subject: String, topic: String): Result<String> = runCatching {
+        callGroq(
+            systemPrompt = "You are an academic tutor. Generate concise, well-structured revision notes with essential definitions, key steps/algorithms, and exam tips. Output plain text only — do not use Markdown symbols such as #, *, **, _, `, or ---.",
+            userPrompt = "Subject: $subject\nTopic: $topic",
+        )
+    }
+
+    suspend fun generatePracticeQuestions(subject: String, topic: String): Result<List<String>> = runCatching {
+        val raw = callGroq(
+            systemPrompt = "You are an academic examiner. Generate exactly 4 conceptual/analytical practice questions for the given subject and topic. Return them as a numbered list (Q1: ..., Q2: ..., Q3: ..., Q4: ...), one per line, in plain text without Markdown symbols.",
+            userPrompt = "Subject: $subject\nTopic: $topic",
+        )
+        raw.lines()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+    }
+
+    suspend fun rephraseQuestion(question: String): Result<String> = runCatching {
+        callGroq(
+            systemPrompt = "Rewrite the student's draft question so it is clear, polite, well-structured, and specific for a university professor. Output only the improved question in plain text without Markdown symbols.",
+            userPrompt = question,
+        )
+    }
+
+    private suspend fun callGroq(systemPrompt: String, userPrompt: String): String = withContext(Dispatchers.IO) {
+        val apiKey = BuildConfig.GROQ_API_KEY.trim()
+        if (apiKey.isBlank()) {
+            throw IllegalStateException("Groq API key is not configured.")
+        }
+
+        val payload = JSONObject().apply {
+            put("model", GROQ_MODEL)
+            put("temperature", 0.4)
+            put("max_tokens", 2048)
+            put(
+                "messages",
+                JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("role", "system")
+                        put("content", systemPrompt)
+                    })
+                    put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", userPrompt)
+                    })
+                }
+            )
+        }
+
+        val url = URL(GROQ_URL)
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 25_000
+        }
+
+        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.readText().orEmpty()
+        if (code !in 200..299) {
+            val errMsg = runCatching {
+                JSONObject(body).optJSONObject("error")?.optString("message")
+            }.getOrNull()?.takeIf { it.isNotBlank() } ?: "HTTP $code"
+            throw Exception("Groq API error: $errMsg")
+        }
+
+        val rawContent = JSONObject(body)
+            .getJSONArray("choices")
+            .getJSONObject(0)
+            .getJSONObject("message")
+            .getString("content")
+            .trim()
+        val content = stripMarkdown(rawContent)
+        if (content.isBlank()) throw Exception("Empty response from Groq API")
+        content
+    }
+
+    private fun stripMarkdown(text: String): String {
+        return text
+            .replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
+            .replace(Regex("(?m)^\\s*[-*_]{3,}\\s*$"), "")
+            .replace(Regex("(?m)^\\s*[-*]\\s+\\[[ xX]\\]\\s+"), "• ")
+            .replace(Regex("(?m)^\\s*[-*]\\s+"), "• ")
+            .replace(Regex("\\*\\*(.+?)\\*\\*"), "$1")
+            .replace(Regex("__(.+?)__"), "$1")
+            .replace(Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)"), "$1")
+            .replace(Regex("```[a-zA-Z0-9]*\\n?"), "")
+            .replace("`", "")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
     }
 }

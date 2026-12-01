@@ -8,23 +8,49 @@ import com.example.askfaculty.domain.model.Message
 import com.example.askfaculty.domain.model.StudentDashboardStats
 import com.example.askfaculty.domain.repository.DoubtRepository
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class DoubtRepositoryImpl @Inject constructor(
+    private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
 ) : DoubtRepository {
 
     private val doubtsCol get() = firestore.collection(Constants.COLLECTION_DOUBTS)
+    private val cachedDoubts = ConcurrentHashMap<String, Doubt>()
+
+    private fun cacheDoubts(doubts: List<Doubt>) {
+        doubts.forEach { cachedDoubts[it.id] = it }
+    }
+
+    private fun facultyIdsForQuery(facultyId: String): List<String> {
+        val email = auth.currentUser?.email?.lowercase().orEmpty()
+        val ids = mutableListOf(facultyId)
+        if (facultyId == "30456" || email == "faculty.30456@askfaculty.edu") {
+            ids += "30456"
+        }
+        if (facultyId == "30457" || email == "faculty.30457@askfaculty.edu") {
+            ids += "30457"
+        }
+        return ids.distinct()
+    }
+
+    private fun isDemoFaculty(facultyId: String): Boolean {
+        val ids = facultyIdsForQuery(facultyId)
+        return "30456" in ids || "30457" in ids
+    }
 
     companion object {
         val IN_MEMORY_DOUBTS = mutableListOf(
@@ -170,15 +196,25 @@ class DoubtRepositoryImpl @Inject constructor(
         searchQuery: String?,
     ): Flow<List<Doubt>> = callbackFlow {
         // Query only by facultyId to avoid missing composite-index errors when filtering/sorting
-        val query: Query = doubtsCol.whereEqualTo("facultyId", facultyId)
+        val facultyIds = facultyIdsForQuery(facultyId)
+        val query: Query = if (facultyIds.size == 1) {
+            doubtsCol.whereEqualTo("facultyId", facultyIds.first())
+        } else {
+            doubtsCol.whereIn("facultyId", facultyIds)
+        }
 
         val reg = query.addSnapshotListener { snap, err ->
             if (err != null && snap == null) {
+                val fallback = if (isDemoFaculty(facultyId)) {
+                    IN_MEMORY_DOUBTS.filter { it.facultyId in facultyIds }
+                } else emptyList()
+                trySend(fallback)
                 return@addSnapshotListener
             }
             val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
-            val baseList = if (list.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
-                IN_MEMORY_DOUBTS.filter { it.facultyId == facultyId }
+            cacheDoubts(list)
+            val baseList = if (list.isEmpty() && isDemoFaculty(facultyId)) {
+                IN_MEMORY_DOUBTS.filter { it.facultyId in facultyIds }
             } else list
 
             val resultList = baseList
@@ -205,19 +241,31 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override fun getPriorityDoubts(facultyId: String, limit: Int): Flow<List<Doubt>> = callbackFlow {
-        val reg = doubtsCol
-            .whereEqualTo("facultyId", facultyId)
+        val facultyIds = facultyIdsForQuery(facultyId)
+        val query = if (facultyIds.size == 1) {
+            doubtsCol.whereEqualTo("facultyId", facultyIds.first())
+        } else {
+            doubtsCol.whereIn("facultyId", facultyIds)
+        }
+        val reg = query
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    val fallback = if (isDemoFaculty(facultyId)) {
+                        IN_MEMORY_DOUBTS.filter { it.facultyId in facultyIds && it.status == Constants.STATUS_PENDING }.take(limit)
+                    } else {
+                        emptyList()
+                    }
+                    trySend(fallback)
                     return@addSnapshotListener
                 }
-                val list = snap?.documents?.mapNotNull { it.toDoubt() }
-                    ?.filter { it.status == Constants.STATUS_PENDING }
-                    ?.sortedBy { it.createdAt?.seconds ?: 0L }
-                    ?.take(limit)
-                    ?: emptyList()
-                if (list.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
-                    trySend(IN_MEMORY_DOUBTS.filter { it.facultyId == facultyId && it.status == Constants.STATUS_PENDING }.take(limit))
+                val rawList = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+                cacheDoubts(rawList)
+                val list = rawList
+                    .filter { it.status == Constants.STATUS_PENDING }
+                    .sortedBy { it.createdAt?.seconds ?: 0L }
+                    .take(limit)
+                if (list.isEmpty() && isDemoFaculty(facultyId)) {
+                    trySend(IN_MEMORY_DOUBTS.filter { it.facultyId in facultyIds && it.status == Constants.STATUS_PENDING }.take(limit))
                 } else {
                     trySend(list)
                 }
@@ -236,9 +284,14 @@ class DoubtRepositoryImpl @Inject constructor(
 
         val reg = query.addSnapshotListener { snap, err ->
             if (err != null && snap == null) {
+                val fallback = if (studentId == "std_101" || studentId.startsWith("std_")) {
+                    IN_MEMORY_DOUBTS.filter { it.studentId == studentId }
+                } else emptyList()
+                trySend(fallback)
                 return@addSnapshotListener
             }
             val rawList = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+            cacheDoubts(rawList)
             val baseList = if (rawList.isEmpty() && (studentId == "std_101" || studentId.startsWith("std_"))) {
                 IN_MEMORY_DOUBTS.filter { it.studentId == studentId }
             } else {
@@ -271,13 +324,19 @@ class DoubtRepositoryImpl @Inject constructor(
             .whereEqualTo("isPrivate", false)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(
+                        IN_MEMORY_DOUBTS.filter {
+                            (it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED) && !it.isPrivate
+                        }.take(limit)
+                    )
                     return@addSnapshotListener
                 }
-                val list = snap?.documents?.mapNotNull { it.toDoubt() }
-                    ?.filter { it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED }
-                    ?.sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
-                    ?.take(limit)
-                    ?: emptyList()
+                val rawList = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+                cacheDoubts(rawList)
+                val list = rawList
+                    .filter { it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED }
+                    .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                    .take(limit)
                 if (list.isEmpty()) {
                     trySend(IN_MEMORY_DOUBTS.filter {
                         (it.status == Constants.STATUS_ANSWERED || it.status == Constants.STATUS_RESOLVED) && !it.isPrivate
@@ -370,9 +429,18 @@ class DoubtRepositoryImpl @Inject constructor(
             "updatedAt"       to now,
         )
         val docRef = doubtsCol.add(data).await()
+        val persistedId = docRef.id
+        val persistedDoubt = newDoubt.copy(id = persistedId)
+        IN_MEMORY_DOUBTS.removeAll { it.id == doubtId }
+        IN_MEMORY_DOUBTS.add(0, persistedDoubt)
+        cachedDoubts[persistedId] = persistedDoubt
+        val initialMessages = DEMO_MESSAGES.remove(doubtId)
+        if (initialMessages != null) {
+            DEMO_MESSAGES[persistedId] = initialMessages.map { it.copy(doubtId = persistedId) }.toMutableList()
+        }
         // Also add initial message subcollection document
         val initialMsgData = mapOf(
-            "doubtId"        to docRef.id,
+            "doubtId"        to persistedId,
             "senderId"       to newDoubt.studentId,
             "senderName"     to newDoubt.studentName,
             "senderRole"     to Constants.SENDER_STUDENT,
@@ -386,7 +454,7 @@ class DoubtRepositoryImpl @Inject constructor(
             "createdAt"      to now,
         )
         docRef.collection(Constants.COLLECTION_MESSAGES).add(initialMsgData).await()
-        docRef.id
+        persistedId
     }
 
     override suspend fun updateDoubt(doubt: Doubt): Result<Unit> = runCatching {
@@ -425,7 +493,14 @@ class DoubtRepositoryImpl @Inject constructor(
                 updatedAt = Timestamp.now(),
             )
         }
-        if (!doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
+        cachedDoubts[doubtId]?.let {
+            cachedDoubts[doubtId] = it.copy(
+                status = Constants.STATUS_IN_PROGRESS,
+                reopenReason = reason,
+                updatedAt = Timestamp.now(),
+            )
+        }
+        if (auth.currentUser != null && !doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
             doubtsCol.document(doubtId).set(
                 mapOf(
                     "status"       to Constants.STATUS_IN_PROGRESS,
@@ -446,7 +521,14 @@ class DoubtRepositoryImpl @Inject constructor(
                 updatedAt = Timestamp.now(),
             )
         }
-        if (!doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
+        cachedDoubts[doubtId]?.let {
+            cachedDoubts[doubtId] = it.copy(
+                status = Constants.STATUS_RESOLVED,
+                resolvedAt = Timestamp.now(),
+                updatedAt = Timestamp.now(),
+            )
+        }
+        if (auth.currentUser != null && !doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
             doubtsCol.document(doubtId).set(
                 mapOf(
                     "status"     to Constants.STATUS_RESOLVED,
@@ -478,8 +560,27 @@ class DoubtRepositoryImpl @Inject constructor(
         val local = IN_MEMORY_DOUBTS.find { it.id == doubtId }
         if (local != null) return@runCatching local
 
-        val snap = doubtsCol.document(doubtId).get().await()
-        snap.toDoubt() ?: throw Exception("Doubt not found")
+        try {
+            val snap = doubtsCol.document(doubtId).get().await()
+            val doubt = snap.toDoubt()
+            if (doubt != null) {
+                cachedDoubts[doubt.id] = doubt
+                return@runCatching doubt
+            }
+        } catch (serverError: Exception) {
+            val cachedSnap = runCatching {
+                doubtsCol.document(doubtId).get(Source.CACHE).await().toDoubt()
+            }.getOrNull()
+            if (cachedSnap != null) {
+                cachedDoubts[cachedSnap.id] = cachedSnap
+                return@runCatching cachedSnap
+            }
+            cachedDoubts[doubtId]?.let { return@runCatching it }
+            throw serverError
+        }
+
+        cachedDoubts[doubtId]?.let { return@runCatching it }
+        throw Exception("Doubt not found")
     }
 
     override fun getMessages(doubtId: String): Flow<List<Message>> = callbackFlow {
@@ -501,7 +602,7 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override suspend fun sendMessage(message: Message): Result<String> = runCatching {
-        if (DEMO_MESSAGES.containsKey(message.doubtId)) {
+        if (DEMO_MESSAGES.containsKey(message.doubtId) || auth.currentUser == null) {
             val list = DEMO_MESSAGES.getOrPut(message.doubtId) { mutableListOf() }
             val newMsg = message.copy(id = "msg_${System.currentTimeMillis()}", createdAt = Timestamp.now())
             list.add(newMsg)
@@ -509,7 +610,11 @@ class DoubtRepositoryImpl @Inject constructor(
             val dIndex = IN_MEMORY_DOUBTS.indexOfFirst { it.id == message.doubtId }
             if (dIndex >= 0) {
                 val d = IN_MEMORY_DOUBTS[dIndex]
-                val newStatus = if (message.senderRole == Constants.SENDER_FACULTY) Constants.STATUS_ANSWERED else Constants.STATUS_IN_PROGRESS
+                val newStatus = if (message.senderRole == Constants.ROLE_FACULTY || message.senderRole == Constants.SENDER_FACULTY) {
+                    Constants.STATUS_ANSWERED
+                } else {
+                    Constants.STATUS_IN_PROGRESS
+                }
                 IN_MEMORY_DOUBTS[dIndex] = d.copy(messageCount = list.size, status = newStatus, updatedAt = Timestamp.now())
             }
             return@runCatching newMsg.id
@@ -534,15 +639,18 @@ class DoubtRepositoryImpl @Inject constructor(
             .collection(Constants.COLLECTION_MESSAGES)
             .add(data).await()
 
-        val nextStatus = if (message.senderRole == Constants.SENDER_FACULTY) Constants.STATUS_ANSWERED else Constants.STATUS_IN_PROGRESS
-        doubtsCol.document(message.doubtId).set(
-            mapOf(
-                "status"       to nextStatus,
-                "messageCount" to FieldValue.increment(1),
-                "updatedAt"    to Timestamp.now(),
-            ),
-            SetOptions.merge()
-        ).await()
+        val isFacultySender = message.senderRole == Constants.ROLE_FACULTY || message.senderRole == Constants.SENDER_FACULTY
+        val currentStatus = cachedDoubts[message.doubtId]?.status
+        val updateFields = mutableMapOf<String, Any>(
+            "messageCount" to FieldValue.increment(1),
+            "updatedAt"    to Timestamp.now(),
+        )
+        if (isFacultySender) {
+            updateFields["status"] = Constants.STATUS_ANSWERED
+        } else if (currentStatus != Constants.STATUS_RESOLVED) {
+            updateFields["status"] = Constants.STATUS_IN_PROGRESS
+        }
+        doubtsCol.document(message.doubtId).set(updateFields, SetOptions.merge()).await()
         ref.id
     }
 
@@ -588,8 +696,20 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getDashboardStats(facultyId: String): Result<DashboardStats> = runCatching {
-        if (facultyId == "30456" || facultyId == "30457") {
-            val facultyDoubts = IN_MEMORY_DOUBTS.filter { it.facultyId == facultyId }
+        val facultyIds = facultyIdsForQuery(facultyId)
+        val allDoubts = try {
+            val query = if (facultyIds.size == 1) {
+                doubtsCol.whereEqualTo("facultyId", facultyIds.first())
+            } else {
+                doubtsCol.whereIn("facultyId", facultyIds)
+            }
+            query.get().await()
+        } catch (e: Exception) {
+            if (isDemoFaculty(facultyId)) null else throw e
+        }
+
+        if (allDoubts == null || (allDoubts.isEmpty && isDemoFaculty(facultyId))) {
+            val facultyDoubts = IN_MEMORY_DOUBTS.filter { it.facultyId in facultyIds }
             return@runCatching DashboardStats(
                 pendingDoubts = facultyDoubts.count { it.status == Constants.STATUS_PENDING },
                 unansweredDoubts = facultyDoubts.count { it.messageCount <= 1 },
@@ -598,7 +718,6 @@ class DoubtRepositoryImpl @Inject constructor(
             )
         }
 
-        val allDoubts = doubtsCol.whereEqualTo("facultyId", facultyId).get().await()
         val pending    = allDoubts.documents.count { it.getString("status") == Constants.STATUS_PENDING }
         val unanswered = allDoubts.documents.count { (it.getLong("messageCount") ?: 0L) <= 1L }
 
@@ -622,14 +741,32 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override fun getFrequentTopics(facultyId: String, limit: Int): Flow<List<FrequentTopic>> = callbackFlow {
-        val reg = doubtsCol.whereEqualTo("facultyId", facultyId)
+        val facultyIds = facultyIdsForQuery(facultyId)
+        val query = if (facultyIds.size == 1) {
+            doubtsCol.whereEqualTo("facultyId", facultyIds.first())
+        } else {
+            doubtsCol.whereIn("facultyId", facultyIds)
+        }
+        val reg = query
             .limit(200)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    val fallback = if (isDemoFaculty(facultyId)) {
+                        listOf(
+                            FrequentTopic("Shortest Path & Graph Traversal", 14),
+                            FrequentTopic("Dynamic Programming Memoization", 11),
+                            FrequentTopic("Process Scheduling & Synchronization", 9),
+                            FrequentTopic("Virtual Memory & Page Replacement", 8),
+                            FrequentTopic("B+ Tree Storage Engine", 6),
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    trySend(fallback)
                     return@addSnapshotListener
                 }
                 val topics = snap?.documents?.mapNotNull { it.getString("topic") } ?: emptyList()
-                val freq = if (topics.isEmpty() && (facultyId == "30456" || facultyId == "30457")) {
+                val freq = if (topics.isEmpty() && isDemoFaculty(facultyId)) {
                     listOf(
                         FrequentTopic("Shortest Path & Graph Traversal", 14),
                         FrequentTopic("Dynamic Programming Memoization", 11),
@@ -666,9 +803,11 @@ class DoubtRepositoryImpl @Inject constructor(
 
         val reg = doubtsCol.whereEqualTo("isPrivate", false).limit(50).addSnapshotListener { snap, err ->
             if (err != null && snap == null) {
+                trySend(inMemoryMatches)
                 return@addSnapshotListener
             }
             val list = snap?.documents?.mapNotNull { it.toDoubt() } ?: emptyList()
+            cacheDoubts(list)
             val filtered = (list + inMemoryMatches).distinctBy { it.id }.filter {
                 it.topic.lowercase().contains(q) ||
                     it.question.lowercase().contains(q) ||

@@ -7,6 +7,7 @@ import com.example.askfaculty.domain.model.PostReply
 import com.example.askfaculty.domain.model.Resource
 import com.example.askfaculty.domain.repository.CommunityRepository
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
@@ -20,6 +21,7 @@ import javax.inject.Singleton
 
 @Singleton
 class CommunityRepositoryImpl @Inject constructor(
+    private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
 ) : CommunityRepository {
 
@@ -208,9 +210,21 @@ class CommunityRepositoryImpl @Inject constructor(
     }
 
     override fun getCommunities(facultyId: String): Flow<List<Community>> = callbackFlow {
-        val reg = commCol.whereEqualTo("facultyId", facultyId)
+        val email = auth.currentUser?.email?.lowercase().orEmpty()
+        val facultyIds = buildList {
+            add(facultyId)
+            if (facultyId == "30456" || email == "faculty.30456@askfaculty.edu") add("30456")
+            if (facultyId == "30457" || email == "faculty.30457@askfaculty.edu") add("30457")
+        }.distinct()
+        val query = if (facultyIds.size == 1) {
+            commCol.whereEqualTo("facultyId", facultyIds.first())
+        } else {
+            commCol.whereIn("facultyId", facultyIds)
+        }
+        val reg = query
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(IN_MEMORY_COMMUNITIES.filter { it.facultyId in facultyIds && it.isActive })
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toCommunity() }
@@ -218,7 +232,7 @@ class CommunityRepositoryImpl @Inject constructor(
                     ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
                     ?: emptyList()
                 if (list.isEmpty()) {
-                    trySend(IN_MEMORY_COMMUNITIES.filter { it.facultyId == facultyId && it.isActive })
+                    trySend(IN_MEMORY_COMMUNITIES.filter { it.facultyId in facultyIds && it.isActive })
                 } else {
                     trySend(list)
                 }
@@ -230,6 +244,7 @@ class CommunityRepositoryImpl @Inject constructor(
         val reg = commCol.whereEqualTo("isActive", true)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(IN_MEMORY_COMMUNITIES.filter { it.isActive })
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toCommunity() }
@@ -248,6 +263,7 @@ class CommunityRepositoryImpl @Inject constructor(
         val reg = commCol.whereArrayContains("members", userId)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
+                    trySend(IN_MEMORY_COMMUNITIES.filter { it.members.contains(userId) && it.isActive })
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toCommunity() }

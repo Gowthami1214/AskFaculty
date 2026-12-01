@@ -68,6 +68,7 @@ fun DoubtDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
+    val snackbarHostState = remember { SnackbarHostState() }
     var showActionBottomSheet by remember { mutableStateOf(false) }
 
     val fileLauncher = rememberLauncherForActivityResult(
@@ -88,7 +89,14 @@ fun DoubtDetailScreen(
         }
     }
 
+    LaunchedEffect(uiState.actionError) {
+        val message = uiState.actionError ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearActionError()
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             // Custom two-line top bar: can't use AskFacultyTopBar (needs two-line title)
             Surface(
@@ -141,22 +149,23 @@ fun DoubtDetailScreen(
                             modifier = Modifier.size(AskFacultyDimensions.iconSize),
                         )
                     }
-                    // AI toggle icon
-                    IconButton(onClick = viewModel::toggleAiPanel) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = "AI Teaching Assistant",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(AskFacultyDimensions.iconSize),
-                        )
-                    }
-                    // More options icon
-                    IconButton(onClick = { showActionBottomSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Doubt actions",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    // Faculty-only AI toggle icon & triage options (status & priority)
+                    if (uiState.currentUserRole == Constants.ROLE_FACULTY) {
+                        IconButton(onClick = viewModel::toggleAiPanel) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "AI Teaching Assistant",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(AskFacultyDimensions.iconSize),
+                            )
+                        }
+                        IconButton(onClick = { showActionBottomSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Doubt actions",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -186,7 +195,7 @@ fun DoubtDetailScreen(
 
             uiState.error != null -> ErrorState(
                 message = uiState.error ?: "Unable to load discussion",
-                onRetry = {},
+                onRetry = viewModel::retry,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -1259,7 +1268,7 @@ private fun AiPanel(
     Card(
         shape = RoundedCornerShape(AskFacultyRadius.xl),
         colors = CardDefaults.cardColors(
-            containerColor = Color(0xFF1E1456), // deep indigo tint
+            containerColor = Color(0xFF1E1456),
         ),
         border = CardDefaults.outlinedCardBorder().copy(
             brush = Brush.linearGradient(listOf(GradientStart.copy(alpha = 0.5f), GradientMid.copy(alpha = 0.5f)))
@@ -1268,12 +1277,10 @@ private fun AiPanel(
         elevation = CardDefaults.cardElevation(defaultElevation = AskFacultyElevation.medium),
     ) {
         Column(modifier = Modifier.padding(AskFacultySpacing.lg)) {
-            // ── Panel header ─────────────────────────────────────────────────
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.clickable { isExpanded = !isExpanded },
             ) {
-                // Lightbulb glow badge
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -1299,12 +1306,11 @@ private fun AiPanel(
                         color = Color.White,
                     )
                     Text(
-                        text = "Powered by AskFaculty AI",
+                        text = "Powered by Groq AI",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.6f),
                     )
                 }
-                // Chevron expand/collapse
                 Icon(
                     imageVector = Icons.Default.ExpandMore,
                     contentDescription = if (isExpanded) "Collapse" else "Expand",
@@ -1327,7 +1333,6 @@ private fun AiPanel(
                 }
             }
 
-            // ── Expanded content ─────────────────────────────────────────────
             AnimatedVisibility(
                 visible = isExpanded,
                 enter = expandVertically() + fadeIn(),
@@ -1346,12 +1351,11 @@ private fun AiPanel(
                         )
                         Spacer(Modifier.height(AskFacultySpacing.sm))
                         Text(
-                            text = "AI is analyzing the question…",
+                            text = "Groq AI is analyzing the question…",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.7f),
                         )
                     } else {
-                        // Summary section
                         if (summary.isNotBlank()) {
                             AiSection(
                                 label = "DOUBT SYNOPSIS",
@@ -1360,7 +1364,6 @@ private fun AiPanel(
                             Spacer(Modifier.height(AskFacultySpacing.md))
                         }
 
-                        // Suggested response section
                         if (suggestedResponse.isNotBlank()) {
                             AiSection(
                                 label = "SUGGESTED EXPLANATION DRAFT",
@@ -1376,7 +1379,6 @@ private fun AiPanel(
                             Spacer(Modifier.height(AskFacultySpacing.sm))
                         }
 
-                        // Action buttons
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(AskFacultySpacing.sm),
                             modifier = Modifier.fillMaxWidth(),
@@ -1428,10 +1430,6 @@ private fun AiPanel(
         }
     }
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// AI content section (label + body)
-// ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun AiSection(label: String, content: String) {

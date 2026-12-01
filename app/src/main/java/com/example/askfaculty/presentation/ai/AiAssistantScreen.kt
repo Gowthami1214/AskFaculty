@@ -254,6 +254,24 @@ fun AiAssistantScreen(
 
             Spacer(Modifier.height(AskFacultySpacing.lg))
 
+            uiState.error?.let { errMsg ->
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AskFacultySpacing.lg),
+                    shape = RoundedCornerShape(AskFacultyRadius.md),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = errMsg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(AskFacultySpacing.md),
+                    )
+                }
+                Spacer(Modifier.height(AskFacultySpacing.md))
+            }
+
             // ── AI Result Card ────────────────────────────────────────────────
             if (uiState.resultText.isNotBlank() || uiState.practiceQuestions.isNotEmpty()) {
                 Card(
