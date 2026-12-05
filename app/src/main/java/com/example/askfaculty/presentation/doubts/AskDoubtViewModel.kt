@@ -74,8 +74,7 @@ class AskDoubtViewModel @Inject constructor(
                     }
                 },
                 onFailure = {
-                    val fallback = listOf(AuthRepositoryImpl.DEMO_FACULTY_USER, AuthRepositoryImpl.DEMO_FACULTY_USER_2)
-                    _uiState.update { it.copy(availableFaculty = fallback, selectedFaculty = fallback.first()) }
+                    _uiState.update { it.copy(availableFaculty = emptyList(), selectedFaculty = null) }
                 }
             )
         }
@@ -212,7 +211,11 @@ class AskDoubtViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, error = null) }
 
-            val currentUser = authRepository.currentUser.first() ?: AuthRepositoryImpl.DEMO_STUDENT_USER
+            val currentUser = authRepository.currentUser.first()
+            if (currentUser == null) {
+                _uiState.update { it.copy(isSubmitting = false, error = "Please sign in to submit a doubt.") }
+                return@launch
+            }
             var uploadedUrl = s.attachmentUrl
 
             // If there's an attachment to upload
@@ -220,7 +223,7 @@ class AskDoubtViewModel @Inject constructor(
                 _uiState.update { it.copy(isUploading = true) }
                 try {
                     val fileName = "attach_${System.currentTimeMillis()}_${s.attachmentName}"
-                    storageService.uploadFile(s.attachmentUri, Constants.STORAGE_ATTACHMENTS, fileName).collect { progress ->
+                    storageService.uploadFile(s.attachmentUri, "${Constants.STORAGE_ATTACHMENTS}/${currentUser.uid}/drafts", fileName).collect { progress ->
                         _uiState.update { it.copy(uploadProgress = progress.progress) }
                         if (progress.downloadUrl != null) {
                             uploadedUrl = progress.downloadUrl

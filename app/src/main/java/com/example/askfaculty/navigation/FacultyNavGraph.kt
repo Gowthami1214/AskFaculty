@@ -62,6 +62,7 @@ fun FacultyNavGraph(
     startDestination: String = Routes.Splash.route,
     unreadNotifications: Int,
     isStudent: Boolean = false,
+    isAuthenticated: Boolean = false,
 ) {
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -149,8 +150,8 @@ fun FacultyNavGraph(
                             popUpTo(Routes.Login.route) { inclusive = true }
                         }
                     },
-                    onNavigateToRegister = {
-                        navController.navigate(Routes.Register.route)
+                    onNavigateToRegister = { isFaculty ->
+                        navController.navigate(Routes.Register.createRoute(isFaculty))
                     },
                     onForgotPassword = { _ ->
                         navController.navigate(Routes.ForgotPassword.route)
@@ -158,10 +159,25 @@ fun FacultyNavGraph(
                 )
             }
 
-            composable(Routes.Register.route) {
+            composable(
+                route = Routes.Register.route,
+                arguments = listOf(
+                    androidx.navigation.navArgument("isFaculty") {
+                        type = androidx.navigation.NavType.BoolType
+                        defaultValue = false
+                    }
+                ),
+            ) { backStackEntry ->
+                val isFaculty = backStackEntry.arguments?.getBoolean("isFaculty") ?: false
                 RegisterScreen(
-                    onRegisterSuccess = { _ ->
-                        navController.navigate(Routes.StudentHome.route) {
+                    initialIsFaculty = isFaculty,
+                    onRegisterSuccess = { user ->
+                        val targetRoute = if (user.role == Constants.ROLE_FACULTY) {
+                            Routes.Home.route
+                        } else {
+                            Routes.StudentHome.route
+                        }
+                        navController.navigate(targetRoute) {
                             popUpTo(Routes.Login.route) { inclusive = true }
                         }
                     },
@@ -177,23 +193,41 @@ fun FacultyNavGraph(
 
             // ── Faculty Main bottom nav destinations ─────────────────────────
             composable(Routes.Home.route) {
-                HomeScreen(
-                    onDoubtClick = { doubtId -> navController.navigate(Routes.DoubtDetail.createRoute(doubtId)) },
-                    onSearchClick = { navController.navigate(Routes.Search.route) },
-                    onNavigateToDoubts = { navController.navigate(Routes.Doubts.route) },
-                    onCreateCommunityClick = { navController.navigate(Routes.CreateCommunity.route) },
-                )
+                if (isAuthenticated && isStudent) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        navController.navigate(Routes.StudentHome.route) { popUpTo(0) { inclusive = true } }
+                    }
+                } else {
+                    HomeScreen(
+                        onDoubtClick = { doubtId -> navController.navigate(Routes.DoubtDetail.createRoute(doubtId)) },
+                        onSearchClick = { navController.navigate(Routes.Search.route) },
+                        onNavigateToDoubts = { navController.navigate(Routes.Doubts.route) },
+                        onCreateCommunityClick = { navController.navigate(Routes.CreateCommunity.route) },
+                    )
+                }
             }
             composable(Routes.Doubts.route) {
-                DoubtsScreen(
-                    onDoubtClick = { doubtId -> navController.navigate(Routes.DoubtDetail.createRoute(doubtId)) },
-                )
+                if (isAuthenticated && isStudent) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        navController.navigate(Routes.StudentDoubts.route) { popUpTo(0) { inclusive = true } }
+                    }
+                } else {
+                    DoubtsScreen(
+                        onDoubtClick = { doubtId -> navController.navigate(Routes.DoubtDetail.createRoute(doubtId)) },
+                    )
+                }
             }
             composable(Routes.Communities.route) {
-                CommunitiesScreen(
-                    onCommunityClick = { communityId -> navController.navigate(Routes.CommunityDetail.createRoute(communityId)) },
-                    onCreateCommunity = { navController.navigate(Routes.CreateCommunity.route) },
-                )
+                if (isAuthenticated && isStudent) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        navController.navigate(Routes.StudentCommunities.route) { popUpTo(0) { inclusive = true } }
+                    }
+                } else {
+                    CommunitiesScreen(
+                        onCommunityClick = { communityId -> navController.navigate(Routes.CommunityDetail.createRoute(communityId)) },
+                        onCreateCommunity = { navController.navigate(Routes.CreateCommunity.route) },
+                    )
+                }
             }
             composable(Routes.Notifications.route) {
                 NotificationsScreen(
@@ -287,7 +321,14 @@ fun FacultyNavGraph(
 
             // ── Shared Nested Destinations ───────────────────────────────────
             composable(Routes.Settings.route) {
-                SettingsScreen(onBack = { navController.popBackStack() })
+                SettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onAccountDeleted = {
+                        navController.navigate(Routes.Login.route) {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    },
+                )
             }
 
             composable(Routes.DoubtDetail.route) { backStackEntry ->
@@ -306,7 +347,11 @@ fun FacultyNavGraph(
                 )
             }
             composable(Routes.CreateCommunity.route) {
-                CreateCommunityScreen(onBack = { navController.popBackStack() }, onCreated = { navController.popBackStack() })
+                if (isAuthenticated && isStudent) {
+                    androidx.compose.runtime.LaunchedEffect(Unit) { navController.popBackStack() }
+                } else {
+                    CreateCommunityScreen(onBack = { navController.popBackStack() }, onCreated = { navController.popBackStack() })
+                }
             }
             composable(Routes.CreatePost.route) { backStackEntry ->
                 val communityId = backStackEntry.arguments?.getString("communityId") ?: ""

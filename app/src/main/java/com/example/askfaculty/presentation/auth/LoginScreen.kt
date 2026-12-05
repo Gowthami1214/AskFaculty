@@ -81,7 +81,7 @@ import com.example.askfaculty.ui.theme.AskFacultySpacing
 @Composable
 fun LoginScreen(
     onLoginSuccess: (User) -> Unit,
-    onNavigateToRegister: () -> Unit,
+    onNavigateToRegister: (isFaculty: Boolean) -> Unit,
     onForgotPassword: (isStudent: Boolean) -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
@@ -356,7 +356,7 @@ fun LoginScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                TextButton(onClick = onNavigateToRegister) {
+                                TextButton(onClick = { onNavigateToRegister(false) }) {
                                     Text(
                                         text = "Register as Student",
                                         style = MaterialTheme.typography.labelMedium,
@@ -386,12 +386,11 @@ fun LoginScreen(
                             OutlinedTextField(
                                 value = facultyId,
                                 onValueChange = { input ->
-                                    val filtered = input.filter { it.isDigit() }.take(5)
-                                    facultyId = filtered
+                                    facultyId = input
                                     viewModel.clearError()
                                 },
-                                label = { Text("Faculty ID") },
-                                placeholder = { Text("5-digit ID  e.g. 30456") },
+                                label = { Text("Faculty ID or Email") },
+                                placeholder = { Text("5-digit ID (e.g. 30456) or email") },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.Badge,
@@ -400,25 +399,8 @@ fun LoginScreen(
                                         modifier = Modifier.size(24.dp),
                                     )
                                 },
-                                supportingText = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = if (facultyId.isNotEmpty() && facultyId.length < 5) "Must be 5 digits" else "",
-                                            color = MaterialTheme.colorScheme.error,
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                        Text(
-                                            text = "${facultyId.length}/5",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                },
                                 keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Number,
+                                    keyboardType = KeyboardType.Text,
                                     imeAction = ImeAction.Next,
                                 ),
                                 keyboardActions = KeyboardActions(
@@ -459,7 +441,7 @@ fun LoginScreen(
                                 keyboardActions = KeyboardActions(
                                     onDone = {
                                         focusManager.clearFocus()
-                                        if (facultyId.length == 5 && facultyPassword.isNotBlank()) {
+                                        if (facultyId.isNotBlank() && facultyPassword.isNotBlank()) {
                                             viewModel.loginWithFacultyId(facultyId, facultyPassword)
                                         }
                                     },
@@ -506,8 +488,30 @@ fun LoginScreen(
                                     viewModel.loginWithFacultyId(facultyId, facultyPassword)
                                 },
                                 isLoading = uiState.isLoading,
-                                enabled = facultyId.length == 5 && facultyPassword.isNotBlank(),
+                                enabled = facultyId.isNotBlank() && facultyPassword.isNotBlank(),
                             )
+
+                            Spacer(Modifier.height(AskFacultySpacing.md))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Don't have an account?",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = { onNavigateToRegister(true) }) {
+                                    Text(
+                                        text = "Register as Faculty",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
                         }
                     }
                 }

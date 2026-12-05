@@ -3,6 +3,7 @@ package com.example.askfaculty.presentation.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.askfaculty.core.util.Constants
+import com.example.askfaculty.domain.model.OfficeHour
 import com.example.askfaculty.domain.model.User
 import com.example.askfaculty.domain.repository.AuthRepository
 import com.google.firebase.FirebaseNetworkException
@@ -74,8 +75,10 @@ class AuthViewModel @Inject constructor(
 
     fun loginWithFacultyId(facultyId: String, password: String) {
         val trimmedId = facultyId.trim()
-        if (trimmedId.length != 5 || !trimmedId.all { it.isDigit() }) {
-            _uiState.update { it.copy(error = "Faculty ID must be exactly 5 numeric digits (e.g. 10245 or 30456)") }
+        val isEmail = trimmedId.contains("@")
+        val isValidFiveDigit = trimmedId.length == 5 && trimmedId.all { it.isDigit() }
+        if (!isEmail && !isValidFiveDigit) {
+            _uiState.update { it.copy(error = "Enter a 5-digit Faculty ID (e.g. 30456) or your registered email") }
             return
         }
         if (password.isBlank()) {
@@ -130,6 +133,62 @@ class AuthViewModel @Inject constructor(
                 email = trimmedEmail,
                 department = department,
                 academicYear = academicYear,
+                password = password,
+            ).fold(
+                onSuccess = { user ->
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            user = user,
+                            isRegistrationSuccess = true,
+                        )
+                    }
+                },
+                onFailure = { e ->
+                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
+                }
+            )
+        }
+    }
+
+    fun registerFaculty(
+        name: String,
+        facultyId: String,
+        email: String,
+        department: String,
+        designation: String,
+        subjects: List<String>,
+        officeHours: List<OfficeHour>,
+        password: String,
+        confirmPassword: String,
+    ) {
+        val trimmedName = name.trim()
+        val trimmedId = facultyId.trim()
+        val trimmedEmail = email.trim()
+
+        when {
+            trimmedName.isBlank() -> { _uiState.update { it.copy(error = "Full Name is required") }; return }
+            trimmedId.length != 5 || !trimmedId.all { it.isDigit() } -> {
+                _uiState.update { it.copy(error = "Faculty ID must be exactly 5 numeric digits (e.g. 10245)") }
+                return
+            }
+            trimmedEmail.isBlank() || !trimmedEmail.contains("@") -> { _uiState.update { it.copy(error = "Valid institutional email is required") }; return }
+            department.isBlank() -> { _uiState.update { it.copy(error = "Please enter your department") }; return }
+            subjects.isEmpty() -> { _uiState.update { it.copy(error = "Please select at least one subject you teach") }; return }
+            password.length < 6 -> { _uiState.update { it.copy(error = "Password must be at least 6 characters") }; return }
+            password != confirmPassword -> { _uiState.update { it.copy(error = "Passwords do not match") }; return }
+        }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            authRepository.registerFaculty(
+                name = trimmedName,
+                facultyId = trimmedId,
+                email = trimmedEmail,
+                department = department,
+                designation = designation,
+                subjects = subjects,
+                officeHours = officeHours,
                 password = password,
             ).fold(
                 onSuccess = { user ->
@@ -221,20 +280,6 @@ class AuthViewModel @Inject constructor(
 
     fun logout() {
         viewModelScope.launch { authRepository.logout() }
-    }
-
-    fun loginAsDemo(role: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
-            authRepository.loginAsDemo(role).fold(
-                onSuccess = { user ->
-                    _uiState.update { it.copy(isLoading = false, user = user) }
-                },
-                onFailure = { e ->
-                    _uiState.update { it.copy(isLoading = false, error = friendlyError(e)) }
-                }
-            )
-        }
     }
 
     fun clearError() = _uiState.update { it.copy(error = null) }

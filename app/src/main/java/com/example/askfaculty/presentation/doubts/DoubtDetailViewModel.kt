@@ -137,7 +137,7 @@ class DoubtDetailViewModel @Inject constructor(
                 _uiState.update { it.copy(isUploading = true) }
                 val fileName = "${System.currentTimeMillis()}_${state.attachmentName}"
                 try {
-                    storageService.uploadFile(state.attachmentUri, "${Constants.STORAGE_ATTACHMENTS}/$doubtId", fileName)
+                    storageService.uploadFile(state.attachmentUri, "${Constants.STORAGE_ATTACHMENTS}/$senderId/$doubtId", fileName)
                         .collect { progress ->
                             _uiState.update { it.copy(uploadProgress = progress.progress) }
                             if (progress.downloadUrl != null) {

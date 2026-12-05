@@ -8,7 +8,10 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.example.askfaculty.MainActivity
-import com.example.askfaculty.R
+import com.example.askfaculty.core.util.Constants
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import dagger.hilt.android.AndroidEntryPoint
@@ -18,13 +21,26 @@ class FacultyFcmService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        // Token will be updated on next login via AuthRepository.updateFcmToken
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        if (token.isBlank()) return
+        FirebaseFirestore.getInstance()
+            .collection(Constants.COLLECTION_USERS)
+            .document(uid)
+            .set(mapOf("fcmToken" to token), SetOptions.merge())
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val title = message.notification?.title ?: message.data["title"] ?: "AskFaculty"
-        val body  = message.notification?.body  ?: message.data["body"]  ?: ""
+        // Ignore notifications if no user is currently signed in on this device
+        if (FirebaseAuth.getInstance().currentUser == null) return
+
+        val title = (message.notification?.title ?: message.data["title"] ?: "AskFaculty")
+            .trim()
+            .take(80)
+            .ifBlank { "AskFaculty" }
+        val body = (message.notification?.body ?: message.data["body"] ?: "You have a new update")
+            .trim()
+            .take(160)
         showNotification(title, body)
     }
 
@@ -42,14 +58,15 @@ class FacultyFcmService : FirebaseMessagingService() {
             notificationManager.createNotificationChannel(channel)
         }
 
+        val notificationId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
         val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
-            0,
+            notificationId,
             intent,
-            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val notification = NotificationCompat.Builder(this, channelId)
@@ -61,6 +78,6 @@ class FacultyFcmService : FirebaseMessagingService() {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
-        notificationManager.notify(System.currentTimeMillis().toInt(), notification)
+        notificationManager.notify(notificationId, notification)
     }
 }

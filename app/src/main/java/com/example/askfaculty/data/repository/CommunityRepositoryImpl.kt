@@ -28,6 +28,13 @@ class CommunityRepositoryImpl @Inject constructor(
     private val commCol get() = firestore.collection(Constants.COLLECTION_COMMUNITIES)
 
     companion object {
+        fun clearCaches() {
+            IN_MEMORY_COMMUNITIES.removeAll { !it.id.startsWith("demo_") }
+            IN_MEMORY_POSTS.keys.removeAll { !it.startsWith("demo_") }
+            IN_MEMORY_REPLIES.keys.removeAll { !it.startsWith("demo_") }
+            IN_MEMORY_RESOURCES.removeAll { !it.id.startsWith("res_") }
+        }
+
         val IN_MEMORY_COMMUNITIES = mutableListOf(
             Community(
                 id = "demo_comm_1",
@@ -242,6 +249,7 @@ class CommunityRepositoryImpl @Inject constructor(
 
     override fun getAllCommunities(): Flow<List<Community>> = callbackFlow {
         val reg = commCol.whereEqualTo("isActive", true)
+            .limit(50)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
                     trySend(IN_MEMORY_COMMUNITIES.filter { it.isActive })
@@ -407,6 +415,7 @@ class CommunityRepositoryImpl @Inject constructor(
             .collection(Constants.COLLECTION_POSTS)
             .orderBy("isPinned", Query.Direction.DESCENDING)
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
             .addSnapshotListener { snap, err ->
                 val list = snap?.documents?.mapNotNull { it.toPost() } ?: emptyList()
                 if (list.isEmpty() && IN_MEMORY_POSTS.containsKey(communityId)) {
@@ -532,6 +541,7 @@ class CommunityRepositoryImpl @Inject constructor(
             .document(postId)
             .collection(Constants.COLLECTION_POST_REPLIES)
             .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limit(100)
             .addSnapshotListener { snap, err ->
                 val list = snap?.documents?.mapNotNull { it.toReply() } ?: emptyList()
                 if (list.isEmpty() && IN_MEMORY_REPLIES.containsKey(postId)) {
@@ -614,6 +624,7 @@ class CommunityRepositoryImpl @Inject constructor(
 
         val reg = firestore.collectionGroup(Constants.COLLECTION_RESOURCES)
             .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
             .addSnapshotListener { snap, err ->
                 val list = snap?.documents?.mapNotNull { it.toResource() } ?: emptyList()
                 val result = if (list.isNotEmpty()) {

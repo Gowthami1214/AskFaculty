@@ -124,24 +124,10 @@ fun SplashScreen(
                             )
                         ),
                 )
-                Box(
-                    modifier = Modifier
-                        .size(88.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(GradientStart, GradientMid)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector        = Icons.Default.School,
-                        contentDescription = "AskFaculty",
-                        tint               = Color.White,
-                        modifier           = Modifier.size(48.dp),
-                    )
-                }
+                com.example.askfaculty.core.ui.components.AskFacultyLogoBadge(
+                    size = 88.dp,
+                    cornerRadius = 24.dp,
+                )
             }
 
             Spacer(Modifier.height(AskFacultySpacing.xl))

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -41,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +63,16 @@ import com.example.askfaculty.ui.theme.AskFacultySpacing
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onAccountDeleted: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.accountDeleted) {
+        if (uiState.accountDeleted) onAccountDeleted()
+    }
 
     Scaffold(
         topBar = {
@@ -242,9 +250,43 @@ fun SettingsScreen(
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = AskFacultySpacing.lg))
+                    ListItem(
+                        headlineContent   = { Text("Delete Account", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) },
+                        supportingContent = { Text("Permanently remove your profile and account data") },
+                        leadingContent    = {
+                            Icon(Icons.Default.DeleteForever, contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error)
+                        },
+                        modifier = Modifier.clickable(enabled = !uiState.isDeletingAccount) { showDeleteDialog = true },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
                 }
             }
         }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Delete Account?", fontWeight = FontWeight.Bold) },
+            text = { Text("This permanently deletes your AskFaculty account and profile data. This action cannot be undone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        viewModel.deleteAccount()
+                    },
+                ) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     // ── Theme Dialog ────────────────────────────────────────────────────────

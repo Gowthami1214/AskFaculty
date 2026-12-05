@@ -134,27 +134,7 @@ fun OnboardingScreen(
                 verticalAlignment     = Alignment.CenterVertically,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(AskFacultyRadius.sm))
-                            .background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.primary,
-                                        MaterialTheme.colorScheme.secondary,
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector        = Icons.Default.School,
-                            contentDescription = null,
-                            tint               = Color.White,
-                            modifier           = Modifier.size(20.dp),
-                        )
-                    }
+                    com.example.askfaculty.core.ui.components.AskFacultyLogoBadge(size = 36.dp)
                     Spacer(modifier = Modifier.width(AskFacultySpacing.sm))
                     Text(
                         text       = "AskFaculty",

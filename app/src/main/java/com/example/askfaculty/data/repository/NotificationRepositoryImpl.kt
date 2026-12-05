@@ -4,6 +4,7 @@ import com.example.askfaculty.core.util.Constants
 import com.example.askfaculty.domain.model.Notification
 import com.example.askfaculty.domain.repository.NotificationRepository
 import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
@@ -17,6 +18,7 @@ import javax.inject.Singleton
 
 @Singleton
 class NotificationRepositoryImpl @Inject constructor(
+    private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
 ) : NotificationRepository {
 
@@ -57,54 +59,64 @@ class NotificationRepositoryImpl @Inject constructor(
     }
 
     override fun getNotifications(userId: String): Flow<List<Notification>> = callbackFlow {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid == null || currentUid != userId) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
         val reg = notifCol
             .whereEqualTo("recipientId", userId)
+            .limit(50)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
-                    trySend(if (userId == "30456") DEMO_NOTIFICATIONS else emptyList())
+                    trySend(emptyList())
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.mapNotNull { it.toNotification() }
                     ?.sortedByDescending { it.createdAt?.seconds ?: 0L }
-                    ?.take(50)
                     ?: emptyList()
-                if (list.isEmpty() && userId == "30456") {
-                    trySend(DEMO_NOTIFICATIONS)
-                } else {
-                    trySend(list)
-                }
+                trySend(list)
             }
         awaitClose { reg.remove() }
     }
 
     override suspend fun markAsRead(notificationId: String): Result<Unit> = runCatching {
-        if (notificationId.startsWith("demo_notif_")) return@runCatching
+        if (auth.currentUser == null) throw SecurityException("Authentication required")
         notifCol.document(notificationId)
-            .set(mapOf("isRead" to true), SetOptions.merge()).await()
+            .update("isRead", true).await()
     }
 
     override suspend fun markAllAsRead(userId: String): Result<Unit> = runCatching {
-        if (userId == "30456") return@runCatching
+        val currentUid = auth.currentUser?.uid ?: throw SecurityException("Authentication required")
+        if (currentUid != userId) throw SecurityException("Unauthorized")
         val unread = notifCol.whereEqualTo("recipientId", userId)
-            .whereEqualTo("isRead", false).get().await()
-        val batch = firestore.batch()
-        unread.documents.forEach { batch.update(it.reference, "isRead", true) }
-        batch.commit().await()
+            .whereEqualTo("isRead", false)
+            .limit(500)
+            .get().await()
+        unread.documents.chunked(500).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { batch.update(it.reference, "isRead", true) }
+            batch.commit().await()
+        }
     }
 
     override fun getUnreadCount(userId: String): Flow<Int> = callbackFlow {
+        val currentUid = auth.currentUser?.uid
+        if (currentUid == null || currentUid != userId) {
+            trySend(0)
+            awaitClose {}
+            return@callbackFlow
+        }
         val reg = notifCol.whereEqualTo("recipientId", userId)
+            .whereEqualTo("isRead", false)
+            .limit(100)
             .addSnapshotListener { snap, err ->
                 if (err != null && snap == null) {
-                    trySend(if (userId == "30456") 1 else 0)
+                    trySend(0)
                     return@addSnapshotListener
                 }
-                val count = snap?.documents?.count { it.getBoolean("isRead") == false } ?: 0
-                if (count == 0 && userId == "30456") {
-                    trySend(1)
-                } else {
-                    trySend(count)
-                }
+                trySend(snap?.size() ?: 0)
             }
         awaitClose { reg.remove() }
     }

@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Trust system CAs AND user-installed CAs (needed for corporate proxies with self-signed certs) -->
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
-            <!-- Trust pre-installed system CAs -->
             <certificates src="system" />
-            <!-- Trust user-installed CAs (e.g. corporate proxy certificates) -->
-            <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
 </network-security-config>

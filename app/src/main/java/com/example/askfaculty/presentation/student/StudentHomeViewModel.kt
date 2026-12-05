@@ -3,7 +3,6 @@ package com.example.askfaculty.presentation.student
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.askfaculty.core.util.Constants
-import com.example.askfaculty.data.repository.AuthRepositoryImpl
 import com.example.askfaculty.data.repository.CommunityRepositoryImpl
 import com.example.askfaculty.domain.model.Community
 import com.example.askfaculty.domain.model.Doubt
@@ -14,10 +13,8 @@ import com.example.askfaculty.domain.repository.AuthRepository
 import com.example.askfaculty.domain.repository.CommunityRepository
 import com.example.askfaculty.domain.repository.DoubtRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -25,11 +22,11 @@ data class StudentHomeUiState(
     val isLoading: Boolean = true,
     val user: User? = null,
     val stats: StudentDashboardStats = StudentDashboardStats(),
-    val mySubjects: List<String> = emptyList(),
     val recentAnsweredDoubts: List<Doubt> = emptyList(),
-    val joinedCommunities: List<Community> = emptyList(),
     val facultyAnnouncements: List<Post> = emptyList(),
     val trendingDiscussions: List<Post> = emptyList(),
+    val joinedCommunities: List<Community> = emptyList(),
+    val mySubjects: List<String> = Constants.DEFAULT_SUBJECTS.take(4),
     val error: String? = null,
 )
 
@@ -43,58 +40,87 @@ class StudentHomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(StudentHomeUiState())
     val uiState: StateFlow<StudentHomeUiState> = _uiState.asStateFlow()
 
+    private var loadJob: Job? = null
+
     init {
         loadData()
     }
 
     fun loadData() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             authRepository.currentUser.collect { currentUser ->
-                val user = currentUser ?: AuthRepositoryImpl.DEMO_STUDENT_USER
-                val subjects = if (user.subjects.isNotEmpty()) user.subjects else Constants.DEFAULT_SUBJECTS.take(4)
+                val user = currentUser ?: return@collect
+                val subjects = if (user.subjects.isNotEmpty()) {
+                    user.subjects
+                } else {
+                    Constants.subjectsForDepartment(user.department).take(4)
+                }
 
-                _uiState.update { it.copy(user = user, mySubjects = subjects) }
+                _uiState.update { it.copy(user = user, mySubjects = subjects, isLoading = false) }
 
-                // Load stats
-                val statsResult = doubtRepository.getStudentStats(user.uid)
-                statsResult.onSuccess { s ->
-                    _uiState.update { it.copy(stats = s) }
+                // Load stats without blocking the rest of the dashboard
+                launch {
+                    doubtRepository.getStudentStats(user.uid).onSuccess { s ->
+                        _uiState.update { it.copy(stats = s) }
+                    }
                 }
 
                 // Load recent answered doubts
                 launch {
-                    doubtRepository.getRecentAnsweredDoubts(5).collect { doubts ->
-                        _uiState.update { it.copy(recentAnsweredDoubts = doubts) }
-                    }
+                    doubtRepository.getRecentAnsweredDoubts(5)
+                        .catch { /* keep existing */ }
+                        .collect { doubts ->
+                            _uiState.update { it.copy(recentAnsweredDoubts = doubts) }
+                        }
                 }
 
-                // Load joined communities
+                // Load joined communities and their posts concurrently
                 launch {
-                    communityRepository.getJoinedCommunities(user.uid).collect { comms ->
-                        val activeComms = if (comms.isNotEmpty()) comms else CommunityRepositoryImpl.IN_MEMORY_COMMUNITIES.take(2)
-                        _uiState.update { it.copy(joinedCommunities = activeComms) }
+                    val postJobs = mutableListOf<Job>()
+                    val postsByCommunity = mutableMapOf<String, List<Post>>()
 
-                        // Extract announcements & trending discussions from communities
-                        val allPosts = mutableListOf<Post>()
-                        activeComms.forEach { comm ->
-                            communityRepository.getPosts(comm.id).collect { posts ->
-                                allPosts.addAll(posts)
-                                val announcements = allPosts.filter { it.isAnnouncement || it.isPinned }.distinctBy { it.id }
-                                val trending = allPosts.filter { !it.isAnnouncement }.sortedByDescending { it.helpfulCount }.distinctBy { it.id }
-                                _uiState.update { current ->
-                                    current.copy(
-                                        facultyAnnouncements = announcements,
-                                        trendingDiscussions = trending.take(5),
-                                        isLoading = false,
-                                    )
+                    communityRepository.getJoinedCommunities(user.uid)
+                        .catch { /* keep existing */ }
+                        .collect { comms ->
+                            val activeComms = if (comms.isNotEmpty()) {
+                                comms
+                            } else {
+                                CommunityRepositoryImpl.IN_MEMORY_COMMUNITIES.take(2)
+                            }
+                            _uiState.update { it.copy(joinedCommunities = activeComms) }
+
+                            postJobs.forEach { it.cancel() }
+                            postJobs.clear()
+                            postsByCommunity.clear()
+
+                            activeComms.forEach { comm ->
+                                val job = launch {
+                                    communityRepository.getPosts(comm.id)
+                                        .catch { /* skip inaccessible community */ }
+                                        .collect { posts ->
+                                            postsByCommunity[comm.id] = posts
+                                            val allPosts = postsByCommunity.values.flatten()
+                                            val announcements = allPosts
+                                                .filter { it.isAnnouncement || it.isPinned }
+                                                .distinctBy { it.id }
+                                            val trending = allPosts
+                                                .filter { !it.isAnnouncement }
+                                                .sortedByDescending { it.helpfulCount }
+                                                .distinctBy { it.id }
+                                            _uiState.update { current ->
+                                                current.copy(
+                                                    facultyAnnouncements = announcements,
+                                                    trendingDiscussions = trending.take(5),
+                                                )
+                                            }
+                                        }
                                 }
+                                postJobs.add(job)
                             }
                         }
-                    }
                 }
-
-                _uiState.update { it.copy(isLoading = false) }
             }
         }
     }

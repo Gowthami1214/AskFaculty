@@ -7,6 +7,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,10 +26,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -37,9 +42,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,13 +77,16 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.askfaculty.core.ui.components.AskFacultyButton
 import com.example.askfaculty.core.ui.components.ErrorBanner
+import com.example.askfaculty.core.util.Constants
+import com.example.askfaculty.domain.model.OfficeHour
 import com.example.askfaculty.domain.model.User
 import com.example.askfaculty.ui.theme.AskFacultyRadius
 import com.example.askfaculty.ui.theme.AskFacultySpacing
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RegisterScreen(
+    initialIsFaculty: Boolean = false,
     onRegisterSuccess: (User) -> Unit,
     onBackToLogin: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
@@ -82,17 +94,43 @@ fun RegisterScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
+    var selectedTab by remember(initialIsFaculty) { mutableStateOf(if (initialIsFaculty) 1 else 0) } // 0 = Student, 1 = Faculty
     var name by remember { mutableStateOf("") }
     var studentId by remember { mutableStateOf("") }
+    var facultyId by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
-    var department by remember { mutableStateOf("Computer Science & Engineering") }
+    var department by remember { mutableStateOf(Constants.DEPARTMENTS.first()) }
+    var departmentExpanded by remember { mutableStateOf(false) }
     var academicYear by remember { mutableStateOf("3rd Year") }
+    var designation by remember { mutableStateOf("Assistant Professor") }
+    val selectedSubjects = remember { mutableStateListOf<String>() }
+    val customSubjects = remember { mutableStateListOf<String>() }
+    val availableSubjects = remember(department, customSubjects.size) {
+        (Constants.subjectsForDepartment(department) + customSubjects).distinct()
+    }
+    var customSubject by remember { mutableStateOf("") }
+
+    val officeHours = remember { mutableStateListOf<OfficeHour>() }
+    val days = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
+    val timeSlots = listOf(
+        "09:00 AM", "10:00 AM", "11:00 AM", "12:00 PM",
+        "01:00 PM", "02:00 PM", "03:00 PM", "04:00 PM", "05:00 PM",
+    )
+    var slotDay by remember { mutableStateOf("Monday") }
+    var slotStart by remember { mutableStateOf("10:00 AM") }
+    var slotEnd by remember { mutableStateOf("12:00 PM") }
+    var dayExpanded by remember { mutableStateOf(false) }
+    var startExpanded by remember { mutableStateOf(false) }
+    var endExpanded by remember { mutableStateOf(false) }
+
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
 
     var yearExpanded by remember { mutableStateOf(false) }
     val years = listOf("1st Year", "2nd Year", "3rd Year", "Final Year", "Postgraduate")
+    var designationExpanded by remember { mutableStateOf(false) }
+    val designations = listOf("Assistant Professor", "Associate Professor", "Professor", "Professor & HOD", "Lecturer")
 
     LaunchedEffect(uiState.isRegistrationSuccess, uiState.user) {
         if (uiState.isRegistrationSuccess && uiState.user != null) {
@@ -104,7 +142,7 @@ fun RegisterScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Student Registration", fontWeight = FontWeight.Bold) },
+                title = { Text(if (selectedTab == 0) "Student Registration" else "Faculty Registration", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBackToLogin) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -145,13 +183,31 @@ fun RegisterScreen(
                             .fillMaxWidth()
                             .padding(AskFacultySpacing.xl),
                     ) {
+                        androidx.compose.material3.TabRow(
+                            selectedTabIndex = selectedTab,
+                            containerColor = Color.Transparent,
+                        ) {
+                            androidx.compose.material3.Tab(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0; viewModel.clearError() },
+                                text = { Text("Student", fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
+                            )
+                            androidx.compose.material3.Tab(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1; viewModel.clearError() },
+                                text = { Text("Faculty", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
+                            )
+                        }
+
+                        Spacer(Modifier.height(AskFacultySpacing.lg))
+
                         Text(
-                            text = "Create Student Account",
+                            text = if (selectedTab == 0) "Create Student Account" else "Create Faculty Account",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Join your college academic doubt network",
+                            text = if (selectedTab == 0) "Join your college academic doubt network" else "Register to answer student doubts & host communities",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -173,18 +229,35 @@ fun RegisterScreen(
 
                         Spacer(Modifier.height(AskFacultySpacing.md))
 
-                        // Student ID
-                        OutlinedTextField(
-                            value = studentId,
-                            onValueChange = { studentId = it.uppercase(); viewModel.clearError() },
-                            label = { Text("Student ID / College Roll No") },
-                            placeholder = { Text("e.g. 22CS104") },
-                            leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-                        )
+                        // Student ID or Faculty ID
+                        if (selectedTab == 0) {
+                            OutlinedTextField(
+                                value = studentId,
+                                onValueChange = { studentId = it.uppercase(); viewModel.clearError() },
+                                label = { Text("Student ID / College Roll No") },
+                                placeholder = { Text("e.g. 22CS104") },
+                                leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = facultyId,
+                                onValueChange = { input ->
+                                    facultyId = input.filter { it.isDigit() }.take(5)
+                                    viewModel.clearError()
+                                },
+                                label = { Text("Faculty ID (5 digits)") },
+                                placeholder = { Text("e.g. 10245") },
+                                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                                keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+                            )
+                        }
 
                         Spacer(Modifier.height(AskFacultySpacing.md))
 
@@ -203,49 +276,287 @@ fun RegisterScreen(
 
                         Spacer(Modifier.height(AskFacultySpacing.md))
 
-                        // Department
-                        OutlinedTextField(
-                            value = department,
-                            onValueChange = { department = it; viewModel.clearError() },
-                            label = { Text("Department / Branch") },
-                            leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
-                        )
-
-                        Spacer(Modifier.height(AskFacultySpacing.md))
-
-                        // Academic Year Dropdown
+                        // Department / Branch Dropdown
                         ExposedDropdownMenuBox(
-                            expanded = yearExpanded,
-                            onExpandedChange = { yearExpanded = it },
+                            expanded = departmentExpanded,
+                            onExpandedChange = { departmentExpanded = it },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             OutlinedTextField(
-                                value = academicYear,
+                                value = department,
                                 onValueChange = {},
                                 readOnly = true,
-                                label = { Text("Academic Year") },
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearExpanded) },
+                                label = { Text("Department / Branch") },
+                                leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null) },
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = departmentExpanded) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .menuAnchor(),
                             )
                             ExposedDropdownMenu(
-                                expanded = yearExpanded,
-                                onDismissRequest = { yearExpanded = false },
+                                expanded = departmentExpanded,
+                                onDismissRequest = { departmentExpanded = false },
                             ) {
-                                years.forEach { y ->
+                                Constants.DEPARTMENTS.forEach { dept ->
                                     DropdownMenuItem(
-                                        text = { Text(y) },
+                                        text = { Text(dept) },
                                         onClick = {
-                                            academicYear = y
-                                            yearExpanded = false
-                                        }
+                                            if (department != dept) {
+                                                department = dept
+                                                val allowed = (Constants.subjectsForDepartment(dept) + customSubjects).toSet()
+                                                selectedSubjects.removeAll { it !in allowed }
+                                                viewModel.clearError()
+                                            }
+                                            departmentExpanded = false
+                                        },
                                     )
                                 }
+                            }
+                        }
+
+                        Spacer(Modifier.height(AskFacultySpacing.md))
+
+                        // Academic Year (Student) or Designation (Faculty)
+                        if (selectedTab == 0) {
+                            ExposedDropdownMenuBox(
+                                expanded = yearExpanded,
+                                onExpandedChange = { yearExpanded = it },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = academicYear,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Academic Year") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = yearExpanded) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .menuAnchor(),
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = yearExpanded,
+                                    onDismissRequest = { yearExpanded = false },
+                                ) {
+                                    years.forEach { y ->
+                                        DropdownMenuItem(
+                                            text = { Text(y) },
+                                            onClick = {
+                                                academicYear = y
+                                                yearExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            ExposedDropdownMenuBox(
+                                expanded = designationExpanded,
+                                onExpandedChange = { designationExpanded = it },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = designation,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Designation") },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = designationExpanded) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .menuAnchor(),
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = designationExpanded,
+                                    onDismissRequest = { designationExpanded = false },
+                                ) {
+                                    designations.forEach { d ->
+                                        DropdownMenuItem(
+                                            text = { Text(d) },
+                                            onClick = {
+                                                designation = d
+                                                designationExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedTab == 1) {
+                            Spacer(Modifier.height(AskFacultySpacing.lg))
+                            Text(
+                                text = "Subjects Taught",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(AskFacultySpacing.xs))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(AskFacultySpacing.xs),
+                                verticalArrangement = Arrangement.spacedBy(AskFacultySpacing.xs),
+                            ) {
+                                availableSubjects.forEach { subject ->
+                                    val isSelected = subject in selectedSubjects
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            if (isSelected) selectedSubjects.remove(subject) else selectedSubjects.add(subject)
+                                            viewModel.clearError()
+                                        },
+                                        label = { Text(subject, style = MaterialTheme.typography.labelMedium) },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(AskFacultySpacing.sm))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(AskFacultySpacing.xs),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = customSubject,
+                                    onValueChange = { customSubject = it },
+                                    label = { Text("Add another subject") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val trimmed = customSubject.trim()
+                                        if (trimmed.isNotBlank()) {
+                                            if (trimmed !in customSubjects) customSubjects.add(trimmed)
+                                            if (trimmed !in selectedSubjects) selectedSubjects.add(trimmed)
+                                            customSubject = ""
+                                            viewModel.clearError()
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "Add subject")
+                                }
+                            }
+
+                            Spacer(Modifier.height(AskFacultySpacing.lg))
+                            Text(
+                                text = "Free Time Slots (Office Hours)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(AskFacultySpacing.xs))
+                            if (officeHours.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(AskFacultySpacing.xs),
+                                    verticalArrangement = Arrangement.spacedBy(AskFacultySpacing.xs),
+                                ) {
+                                    officeHours.forEach { slot ->
+                                        InputChip(
+                                            selected = true,
+                                            onClick = { officeHours.remove(slot) },
+                                            label = { Text("${slot.day} • ${slot.startTime} - ${slot.endTime}") },
+                                            trailingIcon = {
+                                                Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = "Remove slot",
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(AskFacultySpacing.sm))
+                            }
+                            ExposedDropdownMenuBox(
+                                expanded = dayExpanded,
+                                onExpandedChange = { dayExpanded = it },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                OutlinedTextField(
+                                    value = slotDay,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    label = { Text("Day") },
+                                    leadingIcon = { Icon(Icons.Default.Schedule, contentDescription = null) },
+                                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dayExpanded) },
+                                    modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                )
+                                ExposedDropdownMenu(
+                                    expanded = dayExpanded,
+                                    onDismissRequest = { dayExpanded = false },
+                                ) {
+                                    days.forEach { d ->
+                                        DropdownMenuItem(
+                                            text = { Text(d) },
+                                            onClick = { slotDay = d; dayExpanded = false },
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(AskFacultySpacing.sm))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(AskFacultySpacing.sm),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                ExposedDropdownMenuBox(
+                                    expanded = startExpanded,
+                                    onExpandedChange = { startExpanded = it },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    OutlinedTextField(
+                                        value = slotStart,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("From") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = startExpanded) },
+                                        modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = startExpanded,
+                                        onDismissRequest = { startExpanded = false },
+                                    ) {
+                                        timeSlots.forEach { t ->
+                                            DropdownMenuItem(
+                                                text = { Text(t) },
+                                                onClick = { slotStart = t; startExpanded = false },
+                                            )
+                                        }
+                                    }
+                                }
+                                ExposedDropdownMenuBox(
+                                    expanded = endExpanded,
+                                    onExpandedChange = { endExpanded = it },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    OutlinedTextField(
+                                        value = slotEnd,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        label = { Text("To") },
+                                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = endExpanded) },
+                                        modifier = Modifier.fillMaxWidth().menuAnchor(),
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = endExpanded,
+                                        onDismissRequest = { endExpanded = false },
+                                    ) {
+                                        timeSlots.forEach { t ->
+                                            DropdownMenuItem(
+                                                text = { Text(t) },
+                                                onClick = { slotEnd = t; endExpanded = false },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(AskFacultySpacing.xs))
+                            OutlinedButton(
+                                onClick = {
+                                    val newSlot = OfficeHour(day = slotDay, startTime = slotStart, endTime = slotEnd)
+                                    if (newSlot !in officeHours) {
+                                        officeHours.add(newSlot)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(AskFacultySpacing.xs))
+                                Text("Add Free Time Slot")
                             }
                         }
 
@@ -284,7 +595,14 @@ fun RegisterScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = {
                                 focusManager.clearFocus()
-                                viewModel.registerStudent(name, studentId, email, department, academicYear, password, confirmPassword)
+                                if (selectedTab == 0) {
+                                    viewModel.registerStudent(name, studentId, email, department, academicYear, password, confirmPassword)
+                                } else {
+                                    viewModel.registerFaculty(
+                                        name, facultyId, email, department, designation,
+                                        selectedSubjects.toList(), officeHours.toList(), password, confirmPassword,
+                                    )
+                                }
                             }),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -305,13 +623,23 @@ fun RegisterScreen(
                         Spacer(Modifier.height(AskFacultySpacing.xl))
 
                         AskFacultyButton(
-                            text = "Register as Student",
+                            text = if (selectedTab == 0) "Register as Student" else "Register as Faculty",
                             onClick = {
                                 focusManager.clearFocus()
-                                viewModel.registerStudent(name, studentId, email, department, academicYear, password, confirmPassword)
+                                if (selectedTab == 0) {
+                                    viewModel.registerStudent(name, studentId, email, department, academicYear, password, confirmPassword)
+                                } else {
+                                    viewModel.registerFaculty(
+                                        name, facultyId, email, department, designation,
+                                        selectedSubjects.toList(), officeHours.toList(), password, confirmPassword,
+                                    )
+                                }
                             },
                             isLoading = uiState.isLoading,
-                            enabled = name.isNotBlank() && studentId.isNotBlank() && email.isNotBlank() && password.length >= 6,
+                            enabled = name.isNotBlank() &&
+                                (if (selectedTab == 0) studentId.isNotBlank() else facultyId.length == 5 && selectedSubjects.isNotEmpty()) &&
+                                email.isNotBlank() &&
+                                password.length >= 6,
                         )
 
                         Spacer(Modifier.height(AskFacultySpacing.md))

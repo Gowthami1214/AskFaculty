@@ -53,6 +53,13 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     companion object {
+        private val cachedDoubtRefs = ConcurrentHashMap<String, Doubt>()
+        fun clearCaches() {
+            IN_MEMORY_DOUBTS.removeAll { !it.id.startsWith("demo_") }
+            DEMO_MESSAGES.keys.removeAll { !it.startsWith("demo_") }
+            cachedDoubtRefs.clear()
+        }
+
         val IN_MEMORY_DOUBTS = mutableListOf(
             Doubt(
                 id = "demo_doubt_1",
@@ -385,24 +392,26 @@ class DoubtRepositoryImpl @Inject constructor(
             updatedAt = now,
         )
 
-        // Add to in-memory list for instant reactivity
-        IN_MEMORY_DOUBTS.add(0, newDoubt)
-        DEMO_MESSAGES[doubtId] = mutableListOf(
-            Message(
-                id = "msg_${System.currentTimeMillis()}",
-                doubtId = doubtId,
-                senderId = doubt.studentId,
-                senderName = doubt.studentName,
-                senderRole = Constants.SENDER_STUDENT,
-                senderPhotoUrl = doubt.studentPhotoUrl,
-                message = doubt.question,
-                codeSnippet = doubt.codeSnippet,
-                attachmentUrl = doubt.attachmentUrl,
-                attachmentType = doubt.attachmentType,
-                attachmentName = doubt.attachmentName,
-                createdAt = now,
+        if (auth.currentUser == null) {
+            IN_MEMORY_DOUBTS.add(0, newDoubt)
+            DEMO_MESSAGES[doubtId] = mutableListOf(
+                Message(
+                    id = "msg_${System.currentTimeMillis()}",
+                    doubtId = doubtId,
+                    senderId = doubt.studentId,
+                    senderName = doubt.studentName,
+                    senderRole = Constants.SENDER_STUDENT,
+                    senderPhotoUrl = doubt.studentPhotoUrl,
+                    message = doubt.question,
+                    codeSnippet = doubt.codeSnippet,
+                    attachmentUrl = doubt.attachmentUrl,
+                    attachmentType = doubt.attachmentType,
+                    attachmentName = doubt.attachmentName,
+                    createdAt = now,
+                )
             )
-        )
+            return@runCatching doubtId
+        }
 
         val data = mapOf(
             "studentId"       to newDoubt.studentId,
@@ -430,14 +439,7 @@ class DoubtRepositoryImpl @Inject constructor(
         )
         val docRef = doubtsCol.add(data).await()
         val persistedId = docRef.id
-        val persistedDoubt = newDoubt.copy(id = persistedId)
-        IN_MEMORY_DOUBTS.removeAll { it.id == doubtId }
-        IN_MEMORY_DOUBTS.add(0, persistedDoubt)
-        cachedDoubts[persistedId] = persistedDoubt
-        val initialMessages = DEMO_MESSAGES.remove(doubtId)
-        if (initialMessages != null) {
-            DEMO_MESSAGES[persistedId] = initialMessages.map { it.copy(doubtId = persistedId) }.toMutableList()
-        }
+        cachedDoubts[persistedId] = newDoubt.copy(id = persistedId, hasUnread = true, messageCount = 1)
         // Also add initial message subcollection document
         val initialMsgData = mapOf(
             "doubtId"        to persistedId,
@@ -557,8 +559,11 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getDoubt(doubtId: String): Result<Doubt> = runCatching {
-        val local = IN_MEMORY_DOUBTS.find { it.id == doubtId }
-        if (local != null) return@runCatching local
+        val isLocalDoubt = doubtId.startsWith("demo_") || doubtId.startsWith("doubt_")
+        if (isLocalDoubt) {
+            val local = IN_MEMORY_DOUBTS.find { it.id == doubtId }
+            if (local != null) return@runCatching local
+        }
 
         try {
             val snap = doubtsCol.document(doubtId).get().await()
@@ -576,10 +581,12 @@ class DoubtRepositoryImpl @Inject constructor(
                 return@runCatching cachedSnap
             }
             cachedDoubts[doubtId]?.let { return@runCatching it }
+            IN_MEMORY_DOUBTS.find { it.id == doubtId }?.let { return@runCatching it }
             throw serverError
         }
 
         cachedDoubts[doubtId]?.let { return@runCatching it }
+        IN_MEMORY_DOUBTS.find { it.id == doubtId }?.let { return@runCatching it }
         throw Exception("Doubt not found")
     }
 
@@ -602,7 +609,8 @@ class DoubtRepositoryImpl @Inject constructor(
     }
 
     override suspend fun sendMessage(message: Message): Result<String> = runCatching {
-        if (DEMO_MESSAGES.containsKey(message.doubtId) || auth.currentUser == null) {
+        val isLocalDoubt = message.doubtId.startsWith("demo_") || message.doubtId.startsWith("doubt_")
+        if (isLocalDoubt || auth.currentUser == null) {
             val list = DEMO_MESSAGES.getOrPut(message.doubtId) { mutableListOf() }
             val newMsg = message.copy(id = "msg_${System.currentTimeMillis()}", createdAt = Timestamp.now())
             list.add(newMsg)
@@ -620,6 +628,7 @@ class DoubtRepositoryImpl @Inject constructor(
             return@runCatching newMsg.id
         }
 
+        val now = Timestamp.now()
         val data = mapOf(
             "doubtId"        to message.doubtId,
             "senderId"       to message.senderId,
@@ -633,7 +642,7 @@ class DoubtRepositoryImpl @Inject constructor(
             "attachmentName" to message.attachmentName,
             "isOfficial"     to message.isOfficial,
             "isHelpful"      to message.isHelpful,
-            "createdAt"      to Timestamp.now(),
+            "createdAt"      to now,
         )
         val ref = doubtsCol.document(message.doubtId)
             .collection(Constants.COLLECTION_MESSAGES)
@@ -643,38 +652,59 @@ class DoubtRepositoryImpl @Inject constructor(
         val currentStatus = cachedDoubts[message.doubtId]?.status
         val updateFields = mutableMapOf<String, Any>(
             "messageCount" to FieldValue.increment(1),
-            "updatedAt"    to Timestamp.now(),
+            "updatedAt"    to now,
         )
-        if (isFacultySender) {
-            updateFields["status"] = Constants.STATUS_ANSWERED
-        } else if (currentStatus != Constants.STATUS_RESOLVED) {
-            updateFields["status"] = Constants.STATUS_IN_PROGRESS
+        val nextStatus = when {
+            isFacultySender -> {
+                updateFields["status"] = Constants.STATUS_ANSWERED
+                Constants.STATUS_ANSWERED
+            }
+            currentStatus != Constants.STATUS_RESOLVED -> {
+                updateFields["status"] = Constants.STATUS_IN_PROGRESS
+                Constants.STATUS_IN_PROGRESS
+            }
+            else -> currentStatus
         }
         doubtsCol.document(message.doubtId).set(updateFields, SetOptions.merge()).await()
+        cachedDoubts[message.doubtId]?.let { cached ->
+            cachedDoubts[message.doubtId] = cached.copy(
+                messageCount = cached.messageCount + 1,
+                status = nextStatus ?: cached.status,
+                updatedAt = now,
+            )
+        }
         ref.id
     }
 
     override suspend fun updateDoubtStatus(doubtId: String, status: String): Result<Unit> = runCatching {
+        val now = Timestamp.now()
         val index = IN_MEMORY_DOUBTS.indexOfFirst { it.id == doubtId }
         if (index >= 0) {
-            IN_MEMORY_DOUBTS[index] = IN_MEMORY_DOUBTS[index].copy(status = status, updatedAt = Timestamp.now())
+            IN_MEMORY_DOUBTS[index] = IN_MEMORY_DOUBTS[index].copy(status = status, updatedAt = now)
+        }
+        cachedDoubts[doubtId]?.let {
+            cachedDoubts[doubtId] = it.copy(status = status, updatedAt = now)
         }
         if (!doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
             doubtsCol.document(doubtId).set(
-                mapOf("status" to status, "updatedAt" to Timestamp.now()),
+                mapOf("status" to status, "updatedAt" to now),
                 SetOptions.merge()
             ).await()
         }
     }
 
     override suspend fun updateDoubtPriority(doubtId: String, priority: String): Result<Unit> = runCatching {
+        val now = Timestamp.now()
         val index = IN_MEMORY_DOUBTS.indexOfFirst { it.id == doubtId }
         if (index >= 0) {
-            IN_MEMORY_DOUBTS[index] = IN_MEMORY_DOUBTS[index].copy(priority = priority, updatedAt = Timestamp.now())
+            IN_MEMORY_DOUBTS[index] = IN_MEMORY_DOUBTS[index].copy(priority = priority, updatedAt = now)
+        }
+        cachedDoubts[doubtId]?.let {
+            cachedDoubts[doubtId] = it.copy(priority = priority, updatedAt = now)
         }
         if (!doubtId.startsWith("demo_") && !doubtId.startsWith("doubt_")) {
             doubtsCol.document(doubtId).set(
-                mapOf("priority" to priority, "updatedAt" to Timestamp.now()),
+                mapOf("priority" to priority, "updatedAt" to now),
                 SetOptions.merge()
             ).await()
         }

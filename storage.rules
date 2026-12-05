@@ -1,0 +1,75 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isFaculty() {
+      return isAuthenticated() && (
+        request.auth.token.role == 'FACULTY' ||
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.role == 'FACULTY'
+      );
+    }
+
+    function isAllowedImage() {
+      return request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    function isAllowedAttachment() {
+      return request.resource.size > 0 &&
+        request.resource.size <= 10 * 1024 * 1024 &&
+        request.resource.contentType.matches(
+          'image/(jpeg|png|webp|gif)|application/pdf|text/plain|application/msword|application/vnd\\.openxmlformats-officedocument\\.(wordprocessingml\\.document|presentationml\\.presentation)'
+        );
+    }
+
+    // User avatars: only the owner can upload/overwrite/delete their own avatar
+    match /avatars/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+        fileName == request.auth.uid + '.jpg' &&
+        isAllowedImage();
+      allow delete: if isAuthenticated() &&
+        fileName == request.auth.uid + '.jpg';
+    }
+
+    // Doubt & post attachments scoped by uploader UID
+    match /attachments/{ownerId}/{scopeId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() &&
+        request.auth.uid == ownerId &&
+        isAllowedAttachment();
+      allow delete: if isAuthenticated() &&
+        request.auth.uid == ownerId;
+    }
+
+    // Community cover images: faculty only
+    match /community_covers/{ownerId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isFaculty() &&
+        request.auth.uid == ownerId &&
+        isAllowedImage();
+      allow delete: if isFaculty() &&
+        request.auth.uid == ownerId;
+    }
+
+    // Academic resources: faculty only
+    match /resources/{ownerId}/{fileName} {
+      allow read: if isAuthenticated();
+      allow write: if isFaculty() &&
+        request.auth.uid == ownerId &&
+        isAllowedAttachment();
+      allow delete: if isFaculty() &&
+        request.auth.uid == ownerId;
+    }
+
+    // Deny everything else by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -7,7 +7,9 @@ sealed class Routes(val route: String) {
 
     // Auth
     object Login          : Routes("auth/login")
-    object Register       : Routes("auth/register")
+    object Register       : Routes("auth/register/{isFaculty}") {
+        fun createRoute(isFaculty: Boolean = false) = "auth/register/$isFaculty"
+    }
     object ForgotPassword : Routes("auth/forgot_password")
 
     // Faculty Bottom Nav Destinations

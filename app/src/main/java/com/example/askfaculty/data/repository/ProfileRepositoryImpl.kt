@@ -22,23 +22,20 @@ class ProfileRepositoryImpl @Inject constructor(
     private val storage: FirebaseStorage,
 ) : ProfileRepository {
 
-    private val localBookmarks = mutableMapOf<String, MutableSet<String>>(
-        "std_101" to mutableSetOf("demo_doubt_1", "res_1")
-    )
+    companion object {
+        private val localBookmarks = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+        fun clearCaches() {
+            localBookmarks.clear()
+        }
+    }
+
+    private fun requireOwner(uid: String) {
+        val currentUid = auth.currentUser?.uid ?: throw SecurityException("Authentication required")
+        if (currentUid != uid) throw SecurityException("Unauthorized profile access")
+    }
 
     override suspend fun getUserProfile(uid: String): Result<User> = runCatching {
-        if (uid == "30456") {
-            return@runCatching AuthRepositoryImpl.DEMO_FACULTY_USER
-        }
-        if (uid == "30457") {
-            return@runCatching AuthRepositoryImpl.DEMO_FACULTY_USER_2
-        }
-        if (uid == "std_101" || uid.startsWith("std_")) {
-            return@runCatching AuthRepositoryImpl.DEMO_STUDENT_USER.copy(
-                bookmarks = localBookmarks[uid]?.toList() ?: listOf("demo_doubt_1")
-            )
-        }
-
+        if (auth.currentUser == null) throw SecurityException("Authentication required")
         val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
         if (!snap.exists()) throw Exception("Profile not found")
         @Suppress("UNCHECKED_CAST")
@@ -84,89 +81,84 @@ class ProfileRepositoryImpl @Inject constructor(
             "subjects"     to user.subjects,
             "updatedAt"    to Timestamp.now(),
         )
-        if (!user.uid.startsWith("std_") && user.uid != "30456" && user.uid != "30457") {
-            firestore.collection(Constants.COLLECTION_USERS)
-                .document(user.uid).set(data, SetOptions.merge()).await()
-        }
+        requireOwner(user.uid)
+        firestore.collection(Constants.COLLECTION_USERS)
+            .document(user.uid).set(data, SetOptions.merge()).await()
     }
 
     override suspend fun updateAvailability(uid: String, availability: String): Result<Unit> = runCatching {
-        if (!uid.startsWith("std_") && uid != "30456" && uid != "30457") {
-            firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                .set(mapOf("availability" to availability, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
-        }
+        requireOwner(uid)
+        firestore.collection(Constants.COLLECTION_USERS).document(uid)
+            .set(mapOf("availability" to availability, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
     }
 
     override suspend fun updateAvailability(uid: String, availability: String, officeHours: List<OfficeHour>): Result<Unit> = runCatching {
+        requireOwner(uid)
         val hoursData = officeHours.map { mapOf("day" to it.day, "startTime" to it.startTime, "endTime" to it.endTime) }
         val data = mapOf(
             "availability" to availability,
             "officeHours" to hoursData,
             "updatedAt" to Timestamp.now(),
         )
-        if (!uid.startsWith("std_") && uid != "30456" && uid != "30457") {
-            firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                .set(data, SetOptions.merge()).await()
-        }
+        firestore.collection(Constants.COLLECTION_USERS).document(uid)
+            .set(data, SetOptions.merge()).await()
     }
 
     override suspend fun updateOfficeHours(uid: String, officeHours: List<OfficeHour>): Result<Unit> = runCatching {
+        requireOwner(uid)
         val data = officeHours.map { mapOf("day" to it.day, "startTime" to it.startTime, "endTime" to it.endTime) }
-        if (!uid.startsWith("std_") && uid != "30456" && uid != "30457") {
-            firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                .set(mapOf("officeHours" to data, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
-        }
+        firestore.collection(Constants.COLLECTION_USERS).document(uid)
+            .set(mapOf("officeHours" to data, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
     }
 
     override suspend fun uploadProfilePhoto(uid: String, imageBytes: ByteArray): Result<String> = runCatching {
-        try {
-            val ref = storage.reference.child("${Constants.STORAGE_AVATARS}/$uid.jpg")
-            ref.putBytes(imageBytes).await()
-            val url = ref.downloadUrl.await().toString()
-            firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                .set(mapOf("photoUrl" to url, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
-            url
-        } catch (_: Exception) {
-            // Offline placeholder
-            "https://ui-avatars.com/api/?name=User&background=4F46E5&color=fff"
+        requireOwner(uid)
+        require(imageBytes.isNotEmpty() && imageBytes.size <= 5 * 1024 * 1024) {
+            "Profile photo must be under 5 MB"
         }
+        val metadata = com.google.firebase.storage.StorageMetadata.Builder()
+            .setContentType("image/jpeg")
+            .build()
+        val ref = storage.reference.child("${Constants.STORAGE_AVATARS}/$uid.jpg")
+        ref.putBytes(imageBytes, metadata).await()
+        val url = ref.downloadUrl.await().toString()
+        firestore.collection(Constants.COLLECTION_USERS).document(uid)
+            .set(mapOf("photoUrl" to url, "updatedAt" to Timestamp.now()), SetOptions.merge()).await()
+        url
     }
 
     override suspend fun changePassword(currentPassword: String, newPassword: String): Result<Unit> = runCatching {
-        val user = auth.currentUser ?: return@runCatching // if demo, immediate success
-        val credential = EmailAuthProvider.getCredential(user.email ?: "", currentPassword)
+        val user = auth.currentUser ?: throw SecurityException("Authentication required")
+        val email = user.email?.takeIf { it.isNotBlank() } ?: throw IllegalStateException("Account email missing")
+        require(newPassword.length >= 6) { "New password must be at least 6 characters" }
+        val credential = EmailAuthProvider.getCredential(email, currentPassword)
         user.reauthenticate(credential).await()
         user.updatePassword(newPassword).await()
     }
 
     override suspend fun toggleBookmark(uid: String, itemId: String): Result<Boolean> = runCatching {
-        val set = localBookmarks.getOrPut(uid) { mutableSetOf() }
+        requireOwner(uid)
+        val set = localBookmarks.getOrPut(uid) { java.util.Collections.synchronizedSet(mutableSetOf()) }
         val isBookmarkedNow = if (set.contains(itemId)) {
             set.remove(itemId)
-            if (!uid.startsWith("std_") && uid != "30456") {
-                firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                    .update("bookmarks", FieldValue.arrayRemove(itemId)).await()
-            }
+            firestore.collection(Constants.COLLECTION_USERS).document(uid)
+                .update("bookmarks", FieldValue.arrayRemove(itemId)).await()
             false
         } else {
             set.add(itemId)
-            if (!uid.startsWith("std_") && uid != "30456") {
-                firestore.collection(Constants.COLLECTION_USERS).document(uid)
-                    .update("bookmarks", FieldValue.arrayUnion(itemId)).await()
-            }
+            firestore.collection(Constants.COLLECTION_USERS).document(uid)
+                .update("bookmarks", FieldValue.arrayUnion(itemId)).await()
             true
         }
         isBookmarkedNow
     }
 
     override suspend fun getBookmarks(uid: String): Result<List<String>> = runCatching {
-        val local = localBookmarks[uid]?.toList() ?: emptyList()
-        try {
-            val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
-            @Suppress("UNCHECKED_CAST")
-            val remote = snap.get("bookmarks") as? List<String>
-            if (remote != null) return@runCatching (remote + local).distinct()
-        } catch (_: Exception) {}
-        local
+        requireOwner(uid)
+        val snap = firestore.collection(Constants.COLLECTION_USERS).document(uid).get().await()
+        @Suppress("UNCHECKED_CAST")
+        val remote = snap.get("bookmarks") as? List<String> ?: emptyList()
+        localBookmarks[uid] = java.util.Collections.synchronizedSet(remote.toMutableSet())
+        remote
     }
 }

@@ -53,10 +53,10 @@ class MainActivity : ComponentActivity() {
             AskFacultyTheme(darkTheme = isDarkTheme) {
                 val navController = rememberNavController()
 
-                // Observe current user auth state for notifications & role
-                val currentUser = FirebaseAuth.getInstance().currentUser
+                // Observe current user auth state reactively for notifications & role
                 val currentAppUser by authRepository.currentUser.collectAsState(initial = null)
                 val isStudent = currentAppUser?.role == com.example.askfaculty.core.util.Constants.ROLE_STUDENT
+                val currentUid = currentAppUser?.uid
 
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission(),
@@ -75,8 +75,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val unreadCount by if (currentUser != null) {
-                    notificationRepository.getUnreadCount(currentUser.uid).collectAsState(initial = 0)
+                val unreadCount by if (currentUid != null) {
+                    notificationRepository.getUnreadCount(currentUid).collectAsState(initial = 0)
                 } else {
                     flowOf(0).collectAsState(initial = 0)
                 }
@@ -91,6 +91,7 @@ class MainActivity : ComponentActivity() {
                         startDestination = Routes.Splash.route,
                         unreadNotifications = unreadCount,
                         isStudent = isStudent,
+                        isAuthenticated = currentAppUser != null,
                     )
                 }
             }

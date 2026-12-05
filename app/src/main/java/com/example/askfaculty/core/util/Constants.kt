@@ -81,7 +81,7 @@ object Constants {
     // AI Cloud Function endpoint (replace with your deployed URL)
     const val AI_FUNCTION_BASE_URL = "https://YOUR_REGION-YOUR_PROJECT.cloudfunctions.net"
 
-    // Standard Academic Subjects
+    // Standard Academic Subjects (Default / CSE)
     val DEFAULT_SUBJECTS = listOf(
         "Data Structures",
         "Design & Analysis of Algorithms",
@@ -92,4 +92,75 @@ object Constants {
         "Software Engineering",
         "Cloud Computing",
     )
+
+    // Department / Branch to Subjects mapping
+    val DEPARTMENT_SUBJECTS: Map<String, List<String>> = linkedMapOf(
+        "Computer Science & Engineering" to DEFAULT_SUBJECTS,
+        "Electronics & Communication Engineering" to listOf(
+            "Analog Electronics",
+            "Digital Logic & Design",
+            "Signals & Systems",
+            "Microprocessors & Microcontrollers",
+            "Communication Systems",
+            "VLSI Design",
+            "Embedded Systems",
+            "Control Systems",
+        ),
+        "Electrical & Electronics Engineering" to listOf(
+            "Circuit Theory",
+            "Electrical Machines",
+            "Power Systems",
+            "Power Electronics",
+            "Control Systems",
+            "Measurements & Instrumentation",
+            "Digital Electronics",
+            "Renewable Energy Systems",
+        ),
+        "Information Technology" to listOf(
+            "Data Structures",
+            "Web Technologies",
+            "Database Management Systems",
+            "Computer Networks",
+            "Operating Systems",
+            "Software Engineering",
+            "Cybersecurity",
+            "Cloud Computing",
+        ),
+        "Artificial Intelligence & Data Science" to listOf(
+            "Python Programming",
+            "Linear Algebra & Statistics",
+            "Machine Learning",
+            "Deep Learning",
+            "Data Mining & Warehousing",
+            "Natural Language Processing",
+            "Big Data Analytics",
+            "Computer Vision",
+        ),
+        "Mechanical Engineering" to listOf(
+            "Engineering Mechanics",
+            "Thermodynamics",
+            "Fluid Mechanics",
+            "Strength of Materials",
+            "Manufacturing Processes",
+            "Machine Design",
+            "Heat & Mass Transfer",
+            "CAD/CAM",
+        ),
+        "Civil Engineering" to listOf(
+            "Engineering Mechanics",
+            "Structural Analysis",
+            "Geotechnical Engineering",
+            "Fluid Mechanics",
+            "Surveying",
+            "Concrete Technology",
+            "Transportation Engineering",
+            "Environmental Engineering",
+        ),
+    )
+
+    val DEPARTMENTS: List<String> = DEPARTMENT_SUBJECTS.keys.toList()
+
+    fun subjectsForDepartment(department: String): List<String> {
+        return DEPARTMENT_SUBJECTS[department] ?: DEFAULT_SUBJECTS
+    }
 }

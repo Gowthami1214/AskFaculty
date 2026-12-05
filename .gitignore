@@ -11,3 +11,7 @@
 .externalNativeBuild
 .cxx
 local.properties
+.firebase/
+app/release/
+*.jks
+*.keystore

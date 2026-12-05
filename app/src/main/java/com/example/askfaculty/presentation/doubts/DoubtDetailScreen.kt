@@ -280,6 +280,7 @@ fun DoubtDetailScreen(
                             message = message,
                             isFaculty = message.senderRole == Constants.SENDER_FACULTY,
                             currentUserRole = uiState.currentUserRole,
+                            currentUserId = uiState.currentUserId,
                             onMarkOfficial = { isOfficial ->
                                 viewModel.markOfficial(message.id, isOfficial)
                             },
@@ -854,14 +855,21 @@ private fun MessageBubble(
     message: Message,
     isFaculty: Boolean,
     currentUserRole: String,
+    currentUserId: String,
     onMarkOfficial: (Boolean) -> Unit,
     onToggleHelpful: () -> Unit,
 ) {
+    val isFromCurrentUser = if (currentUserId.isNotBlank()) {
+        message.senderId == currentUserId
+    } else {
+        message.senderRole == currentUserRole
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = AskFacultySpacing.xs),
-        horizontalAlignment = if (isFaculty) Alignment.End else Alignment.Start,
+        horizontalAlignment = if (isFromCurrentUser) Alignment.End else Alignment.Start,
     ) {
         // ── Official answer badge ────────────────────────────────────────────
         if (message.isOfficial) {
@@ -895,7 +903,7 @@ private fun MessageBubble(
         }
 
         // ── Bubble card ──────────────────────────────────────────────────────
-        val bubbleModifier = if (message.isOfficial && !isFaculty) {
+        val bubbleModifier = if (message.isOfficial && !isFromCurrentUser) {
             Modifier
                 .widthIn(max = 300.dp)
                 .border(
@@ -916,11 +924,11 @@ private fun MessageBubble(
             shape = RoundedCornerShape(
                 topStart = AskFacultyRadius.xl,
                 topEnd = AskFacultyRadius.xl,
-                bottomStart = if (isFaculty) AskFacultyRadius.xl else AskFacultyRadius.xs,
-                bottomEnd = if (isFaculty) AskFacultyRadius.xs else AskFacultyRadius.xl,
+                bottomStart = if (isFromCurrentUser) AskFacultyRadius.xl else AskFacultyRadius.xs,
+                bottomEnd = if (isFromCurrentUser) AskFacultyRadius.xs else AskFacultyRadius.xl,
             ),
             colors = CardDefaults.cardColors(
-                containerColor = if (isFaculty)
+                containerColor = if (isFromCurrentUser)
                     Primary
                 else
                     MaterialTheme.colorScheme.surfaceVariant,
@@ -931,10 +939,14 @@ private fun MessageBubble(
             Column(modifier = Modifier.padding(AskFacultySpacing.md)) {
                 // Sender name
                 Text(
-                    text = if (isFaculty) "Prof. ${message.senderName}" else message.senderName,
+                    text = if (isFaculty && !message.senderName.startsWith("Prof.") && !message.senderName.startsWith("Dr.")) {
+                        "Prof. ${message.senderName}"
+                    } else {
+                        message.senderName
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (isFaculty)
+                    color = if (isFromCurrentUser)
                         Color.White.copy(alpha = 0.85f)
                     else
                         MaterialTheme.colorScheme.onSurfaceVariant,
@@ -947,7 +959,7 @@ private fun MessageBubble(
                     Text(
                         text = message.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (isFaculty)
+                        color = if (isFromCurrentUser)
                             Color.White
                         else
                             MaterialTheme.colorScheme.onSurface,
@@ -976,7 +988,7 @@ private fun MessageBubble(
                     Spacer(Modifier.height(AskFacultySpacing.sm))
                     Surface(
                         shape = RoundedCornerShape(AskFacultyRadius.sm),
-                        color = if (isFaculty)
+                        color = if (isFromCurrentUser)
                             Color.White.copy(alpha = 0.15f)
                         else
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
@@ -993,13 +1005,13 @@ private fun MessageBubble(
                                 imageVector = Icons.Default.AttachFile,
                                 contentDescription = null,
                                 modifier = Modifier.size(AskFacultyDimensions.iconSizeXs),
-                                tint = if (isFaculty) Color.White else MaterialTheme.colorScheme.primary,
+                                tint = if (isFromCurrentUser) Color.White else MaterialTheme.colorScheme.primary,
                             )
                             Text(
                                 text = message.attachmentName.ifBlank { "Attachment" },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Medium,
-                                color = if (isFaculty) Color.White else MaterialTheme.colorScheme.primary,
+                                color = if (isFromCurrentUser) Color.White else MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
@@ -1016,7 +1028,7 @@ private fun MessageBubble(
                     Text(
                         text = message.createdAt?.toRelativeTime() ?: "",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isFaculty)
+                        color = if (isFromCurrentUser)
                             Color.White.copy(alpha = 0.65f)
                         else
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -1033,7 +1045,11 @@ private fun MessageBubble(
                                     Icon(
                                         imageVector = if (message.isHelpful) Icons.Default.ThumbUp else Icons.Outlined.ThumbUp,
                                         contentDescription = "Helpful",
-                                        tint = if (message.isHelpful) Color(0xFFFDE047) else Color.White.copy(alpha = 0.8f),
+                                        tint = when {
+                                            message.isHelpful -> Color(0xFFFDE047)
+                                            isFromCurrentUser -> Color.White.copy(alpha = 0.8f)
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         modifier = Modifier.size(AskFacultyDimensions.iconSizeXs),
                                     )
                                     if (message.helpfulCount > 0) {
@@ -1041,7 +1057,7 @@ private fun MessageBubble(
                                         Text(
                                             text = "${message.helpfulCount}",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
+                                            color = if (isFromCurrentUser) Color.White else MaterialTheme.colorScheme.onSurface,
                                         )
                                     }
                                 }
@@ -1057,14 +1073,22 @@ private fun MessageBubble(
                                     imageVector = if (message.isOfficial) Icons.Default.StarBorder else Icons.Default.Star,
                                     contentDescription = null,
                                     modifier = Modifier.size(AskFacultyDimensions.iconSizeXs),
-                                    tint = if (message.isOfficial) OfficialAnswer else Color.White.copy(alpha = 0.75f),
+                                    tint = when {
+                                        message.isOfficial -> OfficialAnswer
+                                        isFromCurrentUser -> Color.White.copy(alpha = 0.75f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                                 Spacer(Modifier.width(AskFacultySpacing.xs))
                                 Text(
                                     text = if (message.isOfficial) "Remove" else "Mark Official",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (message.isOfficial) OfficialAnswer else Color.White.copy(alpha = 0.75f),
+                                    color = when {
+                                        message.isOfficial -> OfficialAnswer
+                                        isFromCurrentUser -> Color.White.copy(alpha = 0.75f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                 )
                             }
                         }

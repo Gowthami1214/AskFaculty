@@ -61,7 +61,7 @@ class CreateCommunityViewModel @Inject constructor(
             var coverUrl = ""
             if (state.coverUri != null) {
                 _uiState.update { it.copy(isUploading = true) }
-                storageService.uploadFile(state.coverUri, Constants.STORAGE_COVERS, "${System.currentTimeMillis()}.jpg")
+                storageService.uploadFile(state.coverUri, "${Constants.STORAGE_COVERS}/${user.uid}", "${System.currentTimeMillis()}.jpg")
                     .collect { progress ->
                         _uiState.update { it.copy(uploadProgress = progress.progress) }
                         if (progress.downloadUrl != null) coverUrl = progress.downloadUrl

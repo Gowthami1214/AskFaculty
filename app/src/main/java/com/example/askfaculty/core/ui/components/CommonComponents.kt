@@ -1134,6 +1134,22 @@ fun QuickActionCard(
 // ═══════════════════════════════════════════════════════════════════════════
 
 @Composable
+fun AskFacultyLogoBadge(
+    modifier: Modifier = Modifier,
+    size: Dp = 36.dp,
+    cornerRadius: Dp = AskFacultyRadius.sm,
+) {
+    androidx.compose.foundation.Image(
+        painter = androidx.compose.ui.res.painterResource(id = com.example.askfaculty.R.drawable.app_logo),
+        contentDescription = "AskFaculty",
+        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius)),
+    )
+}
+
+@Composable
 fun AskFacultyLogo(
     modifier: Modifier = Modifier,
     iconSize: Dp = 72.dp,
@@ -1144,27 +1160,10 @@ fun AskFacultyLogo(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(iconSize)
-                .clip(RoundedCornerShape(iconSize * 0.28f))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.secondary,
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector        = Icons.Default.School,
-                contentDescription = "AskFaculty",
-                tint               = Color.White,
-                modifier           = Modifier.size(iconSize * 0.55f),
-            )
-        }
+        AskFacultyLogoBadge(
+            size = iconSize,
+            cornerRadius = iconSize * 0.28f,
+        )
         Spacer(Modifier.height(AskFacultySpacing.md))
         Text(
             text       = "AskFaculty",

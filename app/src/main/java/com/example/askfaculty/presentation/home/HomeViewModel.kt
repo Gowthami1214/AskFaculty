@@ -80,16 +80,20 @@ class HomeViewModel @Inject constructor(
 
         // Priority doubts
         viewModelScope.launch {
-            doubtRepository.getPriorityDoubts(facultyId).collect { doubts ->
-                _uiState.update { it.copy(priorityDoubts = doubts) }
-            }
+            doubtRepository.getPriorityDoubts(facultyId)
+                .catch { /* keep existing */ }
+                .collect { doubts ->
+                    _uiState.update { it.copy(priorityDoubts = doubts) }
+                }
         }
 
         // Frequent topics
         viewModelScope.launch {
-            doubtRepository.getFrequentTopics(facultyId).collect { topics ->
-                _uiState.update { it.copy(frequentTopics = topics) }
-            }
+            doubtRepository.getFrequentTopics(facultyId)
+                .catch { /* keep existing */ }
+                .collect { topics ->
+                    _uiState.update { it.copy(frequentTopics = topics) }
+                }
         }
     }
 

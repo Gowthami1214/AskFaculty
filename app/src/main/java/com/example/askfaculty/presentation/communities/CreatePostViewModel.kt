@@ -59,7 +59,7 @@ class CreatePostViewModel @Inject constructor(
             var attachmentUrl = ""
             if (state.attachmentUri != null) {
                 _uiState.update { it.copy(isUploading = true) }
-                storageService.uploadFile(state.attachmentUri, "${Constants.STORAGE_ATTACHMENTS}/posts/$communityId", "${System.currentTimeMillis()}_${state.attachmentName}")
+                storageService.uploadFile(state.attachmentUri, "${Constants.STORAGE_ATTACHMENTS}/${user.uid}/$communityId", "${System.currentTimeMillis()}_${state.attachmentName}")
                     .collect { progress ->
                         _uiState.update { it.copy(uploadProgress = progress.progress) }
                         if (progress.downloadUrl != null) attachmentUrl = progress.downloadUrl

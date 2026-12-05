@@ -7,12 +7,17 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:221609984969:android:2da53228e94ecfed6bde18",
+        "mobilesdk_app_id": "1:221609984969:android:c7684f89b8a9a6b16bde18",
         "android_client_info": {
-          "package_name": "com.example.askfaculty"
+          "package_name": "com.askfaculty.academic"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "221609984969-7stgutllcep7r0khiqscupoochto4hj5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyC8x3qKWA7VqMvm3ztDhWq--e6LBYQUH7o"
@@ -20,7 +25,41 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "221609984969-7stgutllcep7r0khiqscupoochto4hj5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:221609984969:android:2da53228e94ecfed6bde18",
+        "android_client_info": {
+          "package_name": "com.example.askfaculty"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "221609984969-7stgutllcep7r0khiqscupoochto4hj5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC8x3qKWA7VqMvm3ztDhWq--e6LBYQUH7o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "221609984969-7stgutllcep7r0khiqscupoochto4hj5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
